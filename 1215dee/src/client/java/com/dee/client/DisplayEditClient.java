@@ -1,5 +1,7 @@
 package com.dee.client;
 
+import org.lwjgl.glfw.GLFW;
+import net.minecraft.client.util.InputUtil;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
@@ -11,8 +13,6 @@ import net.fabricmc.fabric.api.event.player.UseBlockCallback;
 import net.fabricmc.fabric.api.event.player.UseEntityCallback;
 import net.fabricmc.fabric.api.event.player.UseItemCallback;
 import net.minecraft.client.option.KeyBinding;
-import net.minecraft.client.util.InputUtil;
-import org.lwjgl.glfw.GLFW;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.gui.screen.GameMenuScreen;
 import net.minecraft.nbt.NbtCompound;
@@ -101,8 +101,9 @@ public class DisplayEditClient implements ClientModInitializer {
 
     @Override
     public void onInitializeClient() {
-        // 카테고리 번역 키: key.category.dee.main (lang 파일 참고). 1.21.5 의 카테고리는 번역 키 문자열이다.
-        String category = "key.category.dee.main";
+        // 카테고리 번역 키: key.category.dee.main (lang 파일 참고)
+        // 1.21.5: 카테고리는 번역 키 문자열이다. (1.21.9 에서 KeyBinding.Category 객체로 바뀐다)
+        final String category = "key.category." + DisplayEditMod.MOD_ID + ".main";
 
         OPEN_EDITOR = KeyBindingHelper.registerKeyBinding(new KeyBinding(
                 "key.dee.open_editor",
@@ -123,6 +124,7 @@ public class DisplayEditClient implements ClientModInitializer {
         ClientTickEvents.START_CLIENT_TICK.register(this::onTick);
 
         // 기즈모는 HUD 에 그린다. (월드 렌더 API 는 버전마다 크게 바뀌어서 HUD API 만 사용)
+        // (1.21.5 의 Fabric API 는 HudLayerRegistrationCallback 을 쓴다. 1.21.6+ 는 HudElementRegistry)
         HudLayerRegistrationCallback.EVENT.register(layeredDrawer -> layeredDrawer.attachLayerBefore(
                 IdentifiedLayer.CHAT,
                 Identifier.of(DisplayEditMod.MOD_ID, "gizmo"),
@@ -299,7 +301,7 @@ public class DisplayEditClient implements ClientModInitializer {
      * 그래서 각 text_display / block_display 의 화면상 텍스트 영역을 계산해서, 시선이 그 영역에 가장 가깝게 지나가는 것을 고른다.
      */
     private DisplayEntity pick(MinecraftClient client, PlayerEntity player) {
-        Vec3d eye = player.getEyePos();
+        Vec3d eye = player.getCameraPosVec(1.0f);
         Vec3d dir = player.getRotationVec(1.0f);
 
         // 시선 앞에 블록이 있으면 그 뒤의 엔티티는 무시

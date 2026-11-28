@@ -5,17 +5,20 @@ import net.minecraft.nbt.NbtCompound;
 
 /**
  * 엔티티 <-> NbtCompound 변환 도우미. (client/server 공용, net.minecraft.client.* import 금지)
- * 1.21.5 는 엔티티가 NbtCompound 를 직접 받아 저장/로드한다. (writeNbt / readNbt)
+ *
+ * 1.21.5 에서는 엔티티가 NbtCompound 를 직접 받는다.
+ *  - Entity#writeNbt(NbtCompound)  (id 를 쓰지 않는다. /data get entity 와 같은 내용)
+ *  - Entity#readNbt(NbtCompound)   (/data merge entity 와 같은 방식)
  */
 final class EntityNbt {
     private EntityNbt() {}
 
-    /** 엔티티의 현재 상태를 NBT 로 읽는다. (/data get entity 와 같은 내용) */
+    /** 엔티티의 현재 상태를 NBT 로 읽는다. */
     static NbtCompound save(Entity entity) {
         return entity.writeNbt(new NbtCompound());
     }
 
-    /** NBT 를 엔티티에 적용한다. (/data merge entity 와 같은 방식) */
+    /** NBT 를 엔티티에 적용한다. */
     static void load(Entity entity, NbtCompound tag) {
         entity.readNbt(tag);
     }

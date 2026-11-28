@@ -1,5 +1,6 @@
 package com.dee.client;
 
+import com.dee.DisplayEntityEditor;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.network.chat.Component;
 
@@ -73,8 +74,9 @@ final class DisplayGroups {
                     // 깨진 줄은 건너뛴다
                 }
             }
-        } catch (IOException ignored) {
+        } catch (IOException e) {
             // 읽지 못하면 빈 상태로 시작한다
+            DisplayEntityEditor.LOGGER.warn("Failed to read {}", path, e);
         }
     }
 
@@ -91,11 +93,8 @@ final class DisplayGroups {
             }
             lines.add(sb.toString());
         }
-        try {
-            Files.write(file(), lines, StandardCharsets.UTF_8);
-        } catch (IOException ignored) {
-            // 저장에 실패해도 이번 접속 동안은 그대로 동작한다
-        }
+        // 저장에 실패해도(로그만 남는다) 이번 접속 동안은 메모리 상태로 그대로 동작한다
+        FileIo.writeLines(file(), lines);
     }
 
     /** 그룹의 내용만 복사해 둔 것. 되돌리기에서 그룹을 그대로 다시 만들 때 쓴다. */

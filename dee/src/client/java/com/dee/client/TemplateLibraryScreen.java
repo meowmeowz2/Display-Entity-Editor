@@ -1,0 +1,208 @@
+package com.dee.client;
+
+import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.components.EditBox;
+import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.network.chat.Component;
+
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * 템플릿 라이브러리. 지금 선택한 것을 이름 붙여 저장하고, 저장한 템플릿을 십자선 위치에 만들거나 지운다.
+ * 파일은 config/dee_templates/*.mcfunction (TemplateStore 참고). 마우스 휠로 스크롤.
+ */
+public class TemplateLibraryScreen extends Screen {
+    private static final int ROW_H = 20;
+    private static final int PITCH = 24;
+    /** 이름 입력칸의 y. 그 바로 아래(칸과 간격을 두고)에 저장/삭제 결과 문구 줄이 온다. */
+    private static final int NAME_Y = 32;
+    private static final int STATUS_Y = NAME_Y + ROW_H + 5;
+    private static final int COLOR_OK = 0xFF55FF55;
+    private static final int COLOR_ERR = 0xFFFF5555;
+
+    private final List<Button> placeButtons = new ArrayList<>();
+    private final List<Button> deleteButtons = new ArrayList<>();
+    private List<TemplateStore.Info> infos = new ArrayList<>();
+    private EditBox nameBox;
+
+    private int left;
+    private int contentW;
+    private int listTop;
+    private int visibleRows;
+    private int firstRow;
+
+    /** 지우기를 한 번 눌러 "한 번 더 누르면 삭제" 상태가 된 템플릿 이름 */
+    private String armedDelete;
+    private Component status = Component.empty();
+    private int statusColor = 0xFFA0A0A0;
+
+    public TemplateLibraryScreen() {
+        super(Component.translatable("dee.library.title"));
+    }
+
+    @Override
+    protected void init() {
+        placeButtons.clear();
+        deleteButtons.clear();
+
+        contentW = Math.min(width - 20, 360);
+        left = (width - contentW) / 2;
+
+        nameBox = addRenderableWidget(new EditBox(font, left, NAME_Y, contentW - 108, ROW_H, Component.empty()));
+        nameBox.setMaxLength(60);
+        nameBox.setHint(Component.translatable("dee.library.name_hint"));
+        nameBox.setValue("template_" + LocalDateTime.now().format(DateTimeFormatter.ofPattern("MMdd_HHmm")));
+
+        addRenderableWidget(Button.builder(Component.translatable("dee.library.save"), b -> save())
+                .bounds(left + contentW - 104, NAME_Y, 104, ROW_H).build());
+
+        listTop = STATUS_Y + 9 + 8; // 상태 줄 아래로 목록을 시작한다
+        int bottomY = height - 6 - ROW_H;
+        int listBottom = bottomY - 6;
+        visibleRows = Math.max(1, (listBottom - listTop + 4) / PITCH);
+
+        for (int i = 0; i < visibleRows; i++) {
+            final int slot = i;
+            placeButtons.add(addRenderableWidget(
+                    Button.builder(Component.translatable("dee.library.place"), b -> place(slot))
+                            .bounds(left + contentW - 130, 0, 64, ROW_H).build()));
+            deleteButtons.add(addRenderableWidget(
+                    Button.builder(Component.translatable("dee.library.delete"), b -> delete(slot))
+                            .bounds(left + contentW - 62, 0, 62, ROW_H).build()));
+        }
+
+        addRenderableWidget(Button.builder(Component.translatable("dee.button.done"), b -> onClose())
+                .bounds(width / 2 - 50, bottomY, 100, ROW_H).build());
+
+        reload();
+    }
+
+    private void reload() {
+        infos = TemplateStore.list();
+        firstRow = Math.min(firstRow, Math.max(0, infos.size() - visibleRows));
+        relayout();
+    }
+
+    /** 스크롤 위치에 맞춰 보이는 줄의 버튼만 켠다. */
+    private void relayout() {
+        for (int i = 0; i < visibleRows; i++) {
+            boolean visible = firstRow + i < infos.size();
+            Button place = placeButtons.get(i);
+            Button delete = deleteButtons.get(i);
+            place.visible = visible;
+            place.active = visible;
+            delete.visible = visible;
+            delete.active = visible;
+            if (visible) {
+                int y = listTop + i * PITCH;
+                place.setY(y);
+                delete.setY(y);
+            }
+        }
+    }
+
+    private void say(String key, int color, Object... args) {
+        status = Component.translatable(key, args);
+        statusColor = color;
+    }
+
+    private void save() {
+        armedDelete = null;
+        String name = TemplateStore.sanitize(nameBox.getValue());
+        if (name == null) {
+            say("dee.library.bad_name", COLOR_ERR);
+            return;
+        }
+        if (GizmoEditor.selection().isEmpty()) {
+            say("dee.chat.no_selection", COLOR_ERR);
+            return;
+        }
+        if (EditorOps.saveTemplate(minecraft, name)) {
+            say("dee.library.saved", COLOR_OK, name);
+            reload();
+        } else {
+            say("dee.chat.template_failed", COLOR_ERR, name);
+        }
+    }
+
+    private void place(int slot) {
+        int index = firstRow + slot;
+        if (index >= infos.size()) return;
+        String name = infos.get(index).name();
+        onClose();                                  // 화면을 먼저 닫고 (십자선이 가리키는 곳에) 만든다
+        EditorOps.placeTemplate(minecraft, name);
+    }
+
+    private void delete(int slot) {
+        int index = firstRow + slot;
+        if (index >= infos.size()) return;
+        String name = infos.get(index).name();
+        if (!name.equals(armedDelete)) {
+            armedDelete = name;                     // 첫 클릭: 확인을 기다린다
+            return;
+        }
+        armedDelete = null;
+        if (TemplateStore.delete(name)) say("dee.library.deleted", COLOR_OK, name);
+        else say("dee.library.delete_failed", COLOR_ERR, name);
+        reload();
+    }
+
+    @Override
+    public boolean mouseScrolled(double mouseX, double mouseY, double horizontalAmount, double verticalAmount) {
+        int max = Math.max(0, infos.size() - visibleRows);
+        int next = Math.max(0, Math.min(max, firstRow - (int) Math.signum(verticalAmount)));
+        if (next != firstRow) {
+            firstRow = next;
+            armedDelete = null;
+            relayout();
+        }
+        return true;
+    }
+
+    @Override
+    public void onClose() {
+        minecraft.gui.setScreen(null);
+    }
+
+    @Override
+    public boolean isPauseScreen() {
+        return false;
+    }
+
+    /** 폭에 맞게 글자를 잘라 …을 붙인다. */
+    private String fit(String text, int maxWidth) {
+        if (font.width(text) <= maxWidth) return text;
+        String s = text;
+        while (s.length() > 1 && font.width(s + "…") > maxWidth) s = s.substring(0, s.length() - 1);
+        return s + "…";
+    }
+
+    @Override
+    public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {
+        super.extractRenderState(graphics, mouseX, mouseY, delta);
+        graphics.centeredText(font, title, width / 2, 6, 0xFFFFFFFF);
+        graphics.centeredText(font, Component.translatable("dee.library.hint"), width / 2, 18, 0xFFA0A0A0);
+        graphics.text(font, fit(status.getString(), contentW), left, STATUS_Y, statusColor, false);
+
+        if (infos.isEmpty()) {
+            graphics.centeredText(font, Component.translatable("dee.library.empty"), width / 2, listTop + 8, 0xFF808080);
+        }
+        int textW = contentW - 140;
+        for (int i = 0; i < visibleRows; i++) {
+            int index = firstRow + i;
+            if (index >= infos.size()) break;
+            TemplateStore.Info info = infos.get(index);
+            int y = listTop + i * PITCH;
+            if (info.name().equals(armedDelete)) {
+                graphics.text(font, fit(Component.translatable("dee.library.confirm_delete").getString(), textW),
+                        left, y + 6, COLOR_ERR, false);
+            } else {
+                graphics.text(font, fit(info.name() + "  (" + info.count() + ")", textW), left, y + 6, 0xFFE0E0E0, false);
+            }
+        }
+    }
+}

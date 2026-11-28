@@ -1,10 +1,9 @@
 package com.dee.client;
 
-import net.minecraft.client.util.InputUtil;
 import org.lwjgl.glfw.GLFW;
+import net.minecraft.client.util.InputUtil;
 import net.minecraft.client.option.KeyBinding;
 import net.minecraft.client.MinecraftClient;
-
 
 /**
  * 에디터 모드의 편집 단축키. 다른 에디터와 같은 관습이라 Ctrl / Shift 와 글자를 물리 키로 직접 읽는다.
@@ -27,7 +26,7 @@ final class EditorShortcuts {
     private static final int REPEAT_DELAY = 8;  // 0.4초 뒤부터
     private static final int REPEAT_EVERY = 2;  // 0.1초마다 한 단계
 
-    /** 물리 키가 눌려 있는지. (GLFW 키 코드) */
+    /** 물리 키가 눌려 있는지. (1.21.5: InputUtil.isKeyPressed(창 핸들, GLFW 키 코드)) */
     static boolean isDown(MinecraftClient client, int key) {
         return InputUtil.isKeyPressed(client.getWindow().getHandle(), key);
     }

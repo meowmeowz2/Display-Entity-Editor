@@ -1,16 +1,5 @@
 package com.dee.client;
 
-import net.minecraft.item.Item;
-import net.minecraft.block.BlockRenderType;
-import net.minecraft.client.render.DiffuseLighting;
-import net.minecraft.client.render.LightmapTextureManager;
-import net.minecraft.client.render.OverlayTexture;
-import org.joml.Quaternionf;
-import org.joml.Vector3f;
-import net.minecraft.client.util.math.MatrixStack;
-import net.minecraft.client.render.RenderLayer;
-import org.lwjgl.glfw.GLFW;
-import net.minecraft.entity.decoration.DisplayEntity;
 import net.minecraft.util.Formatting;
 import net.minecraft.client.gui.DrawContext;
 import net.minecraft.client.gui.widget.SliderWidget;
@@ -32,11 +21,21 @@ import net.minecraft.text.Text;
 import net.minecraft.text.TextCodecs;
 import net.minecraft.text.MutableText;
 import net.minecraft.text.OrderedText;
+import net.minecraft.entity.decoration.DisplayEntity;
 import net.minecraft.item.ItemStack;
 import net.minecraft.item.Items;
+import com.dee.DisplayEntityEditor;
+import net.minecraft.block.BlockRenderType;
+import net.minecraft.client.render.DiffuseLighting;
+import net.minecraft.client.render.LightmapTextureManager;
+import net.minecraft.client.render.OverlayTexture;
+import net.minecraft.client.util.math.MatrixStack;
+import net.minecraft.item.Item;
 import net.minecraft.block.Block;
 import net.minecraft.block.BlockState;
 import net.minecraft.state.property.Property;
+import org.joml.Quaternionf;
+import org.joml.Vector3f;
 
 import java.util.ArrayList;
 import java.util.Collection;
@@ -77,12 +76,6 @@ public class DisplayEditScreen extends Screen {
     private static final int COLOR_OK = 0xFFE0E0E0;
     private static final int COLOR_ERR = 0xFFFF5555;
     private static final int COLOR_STYLED = 0xFFFFD27F;
-    /** 입력칸 힌트(예시 글자) 색. 1.21.5 의 setPlaceholder 는 색을 입히지 않아 흰색으로 보이므로 직접 회색을 입힌다. */
-    private static final int COLOR_HINT = 0x808080;
-
-    private static Text hint(Text text) {
-        return text.copy().styled(style -> style.withColor(COLOR_HINT));
-    }
 
     /** 값 이름은 lang 파일의 dee.align.<값>, dee.billboard.<값> 키에서 가져온다. */
     private static final String[] ALIGN = {"center", "left", "right"};
@@ -123,6 +116,9 @@ public class DisplayEditScreen extends Screen {
     private int pickW;
 
     private TextFieldWidget textField;
+    /** 일반 텍스트 모드의 서식 모델과, 글자를 블록 지정하면 뜨는 툴바. 고급 모드/다른 종류에서는 null. */
+    private RichText rich;
+    private RichTextToolbar toolbar;
     private TextFieldWidget blockField;
     private TextFieldWidget propsField;
     private TextFieldWidget itemField;
@@ -170,6 +166,8 @@ public class DisplayEditScreen extends Screen {
         labels.clear();
         entries.clear();
         scrollWidgets.clear();
+        rich = null;
+        toolbar = null;
 
         int widestLabel = switch (draft.type()) {
             case BLOCK -> widest("dee.label.block", "dee.label.block_properties", "dee.label.glow");
@@ -514,7 +512,7 @@ public class DisplayEditScreen extends Screen {
             final int index = i;
             TextFieldWidget f = addScroll(new TextFieldWidget(textRenderer, left, 0, fieldW, ROW_H, Text.empty()), cy);
             f.setMaxLength(64);
-            f.setPlaceholder(hint(Text.translatable("dee.hint.tag")));
+            f.setPlaceholder(Text.translatable("dee.hint.tag"));
             f.setText(rows.get(i));
             bindFilter(f, s -> s.matches("[A-Za-z0-9_.+\\-]*"), s -> draft.setTagRow(index, s));
             if (i == focusTagRow) setFocused(f);
@@ -554,19 +552,35 @@ public class DisplayEditScreen extends Screen {
             textField.setMaxLength(4096);
             NbtElement element = draft.get("text");
             textField.setText(element == null ? "" : toListForm(element).toString());
-            textField.setPlaceholder(hint(Text.literal("{translate:\"key\"}")));
+            textField.setPlaceholder(Text.literal("{translate:\"key\"}"));
             textField.setChangedListener(this::onAdvancedTextEdit);
         } else {
             textField.setMaxLength(1024);
-            textField.setText(currentText().getString().replace("\n", "\\n"));
-            if (draft.get("text") != null && !(draft.get("text") instanceof NbtString)) {
+            rich = RichText.fromTag(draft.get("text")).orElse(null);
+            if (rich != null) {
+                // 서식 모델이 글자마다 색/볼드 등을 들고 있다. 글자를 고치면 모델이 맞춰지고, 블록 지정하면 툴바가 뜬다.
+                textField.setText(rich.text());
+                RichTextToolbar.attachFormatter(textField, rich);
+                textField.setChangedListener(s -> {
+                    textField.setEditableColor(COLOR_OK);
+                    rich.onTextChanged(s);
+                    draft.set("text", rich.toTag());
+                    refreshLockTooltip();
+                });
+                refreshLockTooltip();
+                toolbar = new RichTextToolbar(textRenderer, textField, rich, width, height,
+                        () -> draft.set("text", rich.toTag()), box -> setFocused(box));
+                addSelectableChild(toolbar.hexBox()); // 색상 선택기의 16진수 칸 (그리기는 툴바가 한다)
+            } else {
+                // text 를 컴포넌트로 읽을 수 없는 경우: 예전처럼 글자만 보여 주고, 고치면 서식이 사라진다.
+                textField.setText(currentText().getString().replace("\n", "\\n"));
                 textField.setEditableColor(COLOR_STYLED);
                 textField.setTooltip(Tooltip.of(Text.translatable("dee.tooltip.styled_text")));
+                textField.setChangedListener(s -> {
+                    textField.setEditableColor(COLOR_OK);
+                    setPlainText(s);
+                });
             }
-            textField.setChangedListener(s -> {
-                textField.setEditableColor(COLOR_OK);
-                setPlainText(s);
-            });
         }
         setInitialFocus(textField);
 
@@ -581,6 +595,22 @@ public class DisplayEditScreen extends Screen {
         return cy;
     }
 
+    /** 잠긴 부분(translate/keybind/score 등)이 있으면 텍스트 칸 툴팁에 그 목록을 보여 준다. */
+    private void refreshLockTooltip() {
+        if (textField == null || rich == null) return;
+        List<String> locks = rich.lockSummaries();
+        if (locks.isEmpty()) {
+            textField.setTooltip(null);
+            return;
+        }
+        MutableText tip = Text.translatable("dee.tooltip.locked_text");
+        for (int i = 0; i < Math.min(8, locks.size()); i++) {
+            tip.append(Text.literal("\n" + locks.get(i)).formatted(Formatting.GRAY));
+        }
+        if (locks.size() > 8) tip.append(Text.literal("\n…").formatted(Formatting.GRAY));
+        textField.setTooltip(Tooltip.of(tip));
+    }
+
     /**
      * 맨 윗줄(아이템): item 입력칸. 아이템이 플레이어 헤드일 때만 그 아래에 스킨 입력칸이 생긴다.
      * 예) 아이템 = player_head, 스킨 = Notch (플레이어 이름) 또는 텍스처 값/URL/해시
@@ -592,7 +622,7 @@ public class DisplayEditScreen extends Screen {
                 contentW - labelW - GAP - pickW, ROW_H, Text.empty()), cy);
         addScroll(pickButton("dee.tooltip.pick_item", this::openItemPicker), cy);
         itemField.setMaxLength(256);
-        itemField.setPlaceholder(hint(Text.literal("minecraft:diamond_sword")));
+        itemField.setPlaceholder(Text.literal("minecraft:diamond_sword"));
         itemField.setTooltip(Tooltip.of(Text.translatable("dee.tooltip.item")));
         itemField.setText(draft.getItemId());
         itemField.setChangedListener(s -> updateItem());
@@ -609,7 +639,7 @@ public class DisplayEditScreen extends Screen {
             profileField = addScroll(new TextFieldWidget(textRenderer, left + labelW, 0,
                     contentW - labelW, ROW_H, Text.empty()), cy);
             profileField.setMaxLength(2048);
-            profileField.setPlaceholder(hint(Text.translatable("dee.hint.item_profile")));
+            profileField.setPlaceholder(Text.translatable("dee.hint.item_profile"));
             profileField.setTooltip(Tooltip.of(Text.translatable("dee.tooltip.item_profile")));
             profileField.setText(ProfileText.format(draft.getItemProfile()));
             profileField.setChangedListener(this::updateProfile);
@@ -733,7 +763,7 @@ public class DisplayEditScreen extends Screen {
                 contentW - labelW - GAP - pickW, ROW_H, Text.empty()), cy);
         addScroll(pickButton("dee.tooltip.pick_block", this::openBlockPicker), cy);
         blockField.setMaxLength(256);
-        blockField.setPlaceholder(hint(Text.literal("minecraft:oak_stairs")));
+        blockField.setPlaceholder(Text.literal("minecraft:oak_stairs"));
         blockField.setTooltip(Tooltip.of(Text.translatable("dee.tooltip.block")));
         BlockState current = element == null ? null : decodeState(element);
         blockField.setText(current != null
@@ -743,7 +773,7 @@ public class DisplayEditScreen extends Screen {
         propsField = addScroll(new TextFieldWidget(textRenderer, left + labelW, 0,
                 contentW - labelW, ROW_H, Text.empty()), cy + PITCH);
         propsField.setMaxLength(1024);
-        propsField.setPlaceholder(hint(Text.literal("facing=east,half=top")));
+        propsField.setPlaceholder(Text.literal("facing=east,half=top"));
         propsField.setText(current != null ? propertiesOf(current) : "");
 
         previewState = current;
@@ -937,15 +967,7 @@ public class DisplayEditScreen extends Screen {
     }
 
     private static BlockState decodeState(NbtElement tag) {
-        // 1.21.5 의 BlockState 코덱은 {Name:..,Properties:..} 컴파운드만 읽는다. 문자열이면 이름만 감싸서 읽는다.
-        NbtElement source = tag;
-        if (tag instanceof NbtString) {
-            NbtCompound wrapped = new NbtCompound();
-            String raw = blockNameOf(tag).trim();
-            wrapped.putString("Name", raw.contains(":") ? raw : "minecraft:" + raw);
-            source = wrapped;
-        }
-        return BlockState.CODEC.parse(NbtOps.INSTANCE, source).result().orElse(null);
+        return BlockState.CODEC.parse(NbtOps.INSTANCE, tag).result().orElse(null);
     }
 
     /** "facing=east,half=top" (앞뒤 [ ] 는 있어도 됨) -> {facing:"east",half:"top"}. 문법 오류면 null. */
@@ -981,10 +1003,14 @@ public class DisplayEditScreen extends Screen {
         return open >= 0 ? raw.substring(0, open) : raw;
     }
 
-    /** 이름("stone" / "minecraft:stone")으로 블록을 찾는다. 없는 블록이면 null. */
+    /**
+     * 코덱으로 읽어 블록을 얻는다. 읽을 수 없으면 null.
+     * 코덱은 없는 블록 이름을 공기로 읽어 버리므로, 이름이 air 로 끝나지 않는데 공기면 없는 블록으로 본다.
+     */
     private static Block decodeBlock(NbtElement tag, String name) {
-        Identifier id = parseBlockId(name);
-        return id == null ? null : Registries.BLOCK.get(id);
+        Block block = BlockState.CODEC.parse(NbtOps.INSTANCE, tag).result().map(BlockState::getBlock).orElse(null);
+        if (block != null && block.getDefaultState().isAir() && !name.endsWith("air")) return null;
+        return block;
     }
 
     /** 스타일 섹션(텍스트). 다음 줄의 contentY 를 돌려준다. */
@@ -1167,9 +1193,14 @@ public class DisplayEditScreen extends Screen {
         return super.mouseScrolled(mouseX, mouseY, horizontalAmount, verticalAmount);
     }
 
+    // 1.21.5: 마우스 입력은 (x, y, 버튼 번호) 로 전달된다. 왼쪽 버튼 = 0
+    private static final int MOUSE_LEFT = 0;
+
     @Override
     public boolean mouseClicked(double mouseX, double mouseY, int button) {
-        boolean left = button == GLFW.GLFW_MOUSE_BUTTON_LEFT;
+        // 서식 툴바가 먼저 처리한다. (처리하면 텍스트 칸의 포커스와 블록 지정이 풀리지 않는다)
+        if (toolbar != null && toolbar.mouseClicked(mouseX, mouseY, button)) return true;
+        boolean left = button == MOUSE_LEFT;
         // 스크롤바 잡기
         if (left && maxScroll() > 0 && inBox(mouseX, mouseY) && mouseX >= boxR - SCROLL_RESERVE + 1) {
             draggingBar = true;
@@ -1193,6 +1224,7 @@ public class DisplayEditScreen extends Screen {
 
     @Override
     public boolean mouseDragged(double mouseX, double mouseY, int button, double dragX, double dragY) {
+        if (toolbar != null && toolbar.mouseDragged(mouseX, mouseY)) return true;
         if (draggingBar) {
             dragBarTo(mouseY);
             return true;
@@ -1202,6 +1234,7 @@ public class DisplayEditScreen extends Screen {
 
     @Override
     public boolean mouseReleased(double mouseX, double mouseY, int button) {
+        if (toolbar != null && toolbar.mouseReleased()) return true;
         draggingBar = false;
         return super.mouseReleased(mouseX, mouseY, button);
     }
@@ -1229,7 +1262,7 @@ public class DisplayEditScreen extends Screen {
     }
 
     private ButtonWidget cycleButton(int x, int w, String titleKey, String key, String fallback,
-                                     String[] values, String valuePrefix) {
+                               String[] values, String valuePrefix) {
         return ButtonWidget.builder(cycleLabel(titleKey, key, fallback, values, valuePrefix), b -> {
             int next = (indexOf(values, draft.getString(key, fallback)) + 1) % values.length;
             draft.setString(key, values[next]);
@@ -1266,7 +1299,7 @@ public class DisplayEditScreen extends Screen {
     private void addHexField(int x, int contentY, int w, String key, boolean withAlpha) {
         TextFieldWidget f = addScroll(new TextFieldWidget(textRenderer, x, 0, w, ROW_H, Text.empty()), contentY);
         f.setMaxLength(9);
-        f.setPlaceholder(hint(Text.literal(withAlpha ? "#AARRGGBB" : "#RRGGBB")));
+        f.setPlaceholder(Text.literal(withAlpha ? "#AARRGGBB" : "#RRGGBB"));
         if (draft.has(key)) {
             int v = draft.getInt(key, 0);
             f.setText(withAlpha ? String.format(Locale.ROOT, "#%08X", v)
@@ -1397,6 +1430,7 @@ public class DisplayEditScreen extends Screen {
     public void render(DrawContext context, int mouseX, int mouseY, float delta) {
         // 커서 이동/입력에 맞춰 속성 툴팁 내용을 갱신 (바뀐 경우에만 다시 만든다)
         refreshPropsTooltip();
+        if (toolbar != null) toolbar.update(); // 텍스트 칸의 블록 지정 범위 읽기
         // 오른쪽 파트 목록의 바탕 (버튼보다 먼저 그린다)
         if (parts.size() >= 2) {
             int px = panelX();
@@ -1440,6 +1474,13 @@ public class DisplayEditScreen extends Screen {
         context.disableScissor();
 
         drawScrollbar(context);
+        // 글자를 블록 지정했을 때 뜨는 서식 툴바. 다른 모든 것 위에 그린다.
+        if (toolbar != null) toolbar.render(context, mouseX, mouseY, delta);
+        // 진단용 (툴바가 안 뜨는 원인을 찾으면 지우세요)
+//        if (draft.type() == Draft.Type.TEXT && !draft.isAdvancedText()) {
+//            context.drawText(textRenderer, toolbar != null ? toolbar.debugLine() : "toolbar: null (rich == null, 서식 모델로 못 읽음)",
+//                    2, height - 10, 0xFFFFFF55, true);
+//        }
     }
 
     private void drawScrollbar(DrawContext context) {
@@ -1454,17 +1495,18 @@ public class DisplayEditScreen extends Screen {
         context.fill(x1, thumbY, x2, thumbY + thumbH, draggingBar ? 0xFFFFFFFF : 0xFFA0A0A0);
     }
 
-    /** 인벤토리 블록 아이콘과 같은 등각 시점. (Z 반전은 GUI 의 y 축이 아래로 향하기 때문) */
+    /**
+     * 인벤토리 블록 아이콘과 같은 등각 시점. (바닐라 블록 아이템의 GUI 변환: 회전 X 30°, Y 225°)
+     * 그릴 때 Y 축을 뒤집는 scale(+, -, +) 뒤에 곱한다.
+     */
     private static final Quaternionf BLOCK_VIEW = new Quaternionf()
-            .rotateZ((float) Math.PI)
-            .rotateX((float) Math.toRadians(-30))
-            .rotateY((float) Math.toRadians(45));
+            .rotationXYZ((float) Math.toRadians(30), (float) Math.toRadians(225), 0f);
 
     /**
-     * 블록 미리보기: 블록 디스플레이 엔티티가 그리는 방식 그대로(BlockState 의 실제 블록 모델) 렌더링한다.
-     * 아이템 모델이 아니므로 문, 묘목, 울타리 같은 블록도 월드에 놓였을 때의 모습으로 보이고,
-     * facing/half 등 속성도 반영된다. 크기(X,Y,Z)도 반영된다.
-     * 모델이 없는 블록(물 등)은 대표색 사각형으로 대체한다.
+     * 블록 미리보기: BlockState 의 실제 블록 모델을 BlockRenderManager 로 그린다.
+     * 문, 묘목, 울타리 같은 블록도 월드에 놓였을 때의 모습으로 보이고, facing/half 등 속성도 반영된다. 크기(X,Y,Z)도 반영된다.
+     * (1.21.5 에는 GUI 에서 엔티티 렌더 상태를 그리는 API 가 없어서, 바닐라 GUI 아이템과 같은 방식으로 직접 그린다)
+     * 그리기에 실패하면 블록 아이템 아이콘으로 대신한다.
      */
     private void drawBlockPreview(DrawContext context, int x1, int y1, int x2, int y2) {
         BlockState state = previewState;
@@ -1494,39 +1536,51 @@ public class DisplayEditScreen extends Screen {
         float pxPerUnit = Math.max(0.5f, Math.min(48f, Math.min(availW / (maxX - minX), availH / (maxY - minY))));
 
         context.enableScissor(x1, y1, x2, y2);
-        if (state.getRenderType() != BlockRenderType.INVISIBLE) {
-            // 26.x 의 context.entity(...) 와 같은 방식: 바닐라가 인벤토리에서 엔티티를 그릴 때(InventoryScreen#drawEntity)의 순서.
-            //   이동(영역 중심) -> 확대(Z 반전) -> 시점 회전 -> (엔티티 쪽) 크기/중심 보정 -> 엔티티용 GUI 조명 -> 그리기 -> 아이템용 조명 복구
-            // 엔티티가 그려지는 영역은 이름 글자를 뺀 (x1, y1, x2, ry2) 이다.
-            context.enableScissor(x1, y1, x2, ry2);
-            context.draw(); // 앞서 그린 배경을 먼저 내보낸다
-            MatrixStack m = context.getMatrices();
-            m.push();
-            m.translate((x1 + x2) / 2f, (y1 + ry2) / 2f, 50f);
-            m.scale(pxPerUnit, pxPerUnit, -pxPerUnit);
-            m.multiply(BLOCK_VIEW);
-            // 디스플레이 엔티티의 transformation 과 같다: 크기를 적용하고, 블록(0~1)의 중심이 원점에 오도록 옮긴다.
-            m.scale(sx, sy, sz);
-            m.translate(-0.5f, -0.5f, -0.5f);
-
-            // 엔티티용 GUI 조명. (기본 GUI 조명은 아이템 아이콘용이라 면의 밝기가 달라진다)
-            DiffuseLighting.enableGuiShaderLighting();
-            // draw(Consumer<VertexConsumerProvider>) 가 내부 버퍼를 넘겨 주고, 그린 뒤 알아서 내보낸다.
-            context.draw(consumers -> client.getBlockRenderManager().renderBlockAsEntity(
-                    state, m, consumers, LightmapTextureManager.MAX_LIGHT_COORDINATE, OverlayTexture.DEFAULT_UV));
-            m.pop();
-            DiffuseLighting.enableGuiDepthLighting(); // 다른 GUI(아이템 아이콘 등)가 쓰는 조명으로 되돌린다
-            context.disableScissor();
-        } else {
-            // 모델이 없는 블록(물 등)은 대표색 사각형으로 대체
-            int w = Math.max(1, Math.round(pxPerUnit * sx));
-            int h = Math.max(1, Math.round(pxPerUnit * sy));
-            int bx = (x1 + x2) / 2 - w / 2;
-            int by = (y1 + ry2) / 2 - h / 2;
-            int rgb = state.getBlock().getDefaultMapColor().color & 0xFFFFFF;
-            if (rgb != 0) {
-                context.fill(bx - 1, by - 1, bx + w + 1, by + h + 1, 0xFF000000);
-                context.fill(bx, by, bx + w, by + h, 0xFF000000 | rgb);
+        boolean drawn = false;
+        if (state.getRenderType() == BlockRenderType.MODEL) {
+            MatrixStack matrices = context.getMatrices();
+            matrices.push();
+            try {
+                matrices.translate((x1 + x2) / 2f, (y1 + ry2) / 2f, 150f);
+                matrices.scale(pxPerUnit, -pxPerUnit, pxPerUnit);
+                matrices.multiply(BLOCK_VIEW);
+                matrices.scale(sx, sy, sz);
+                matrices.translate(-0.5f, -0.5f, -0.5f);
+                DiffuseLighting.enableGuiDepthLighting();
+                client.getBlockRenderManager().renderBlockAsEntity(state, matrices,
+                        client.getBufferBuilders().getEntityVertexConsumers(),
+                        LightmapTextureManager.MAX_LIGHT_COORDINATE, OverlayTexture.DEFAULT_UV);
+                context.draw();
+                drawn = true;
+            } catch (RuntimeException e) {
+                DisplayEntityEditor.LOGGER.warn("블록 미리보기를 그리지 못했습니다", e);
+            } finally {
+                matrices.pop();
+            }
+        }
+        if (!drawn) {
+            Item item = state.getBlock().asItem();
+            if (item != Items.AIR && state.getRenderType() == BlockRenderType.MODEL) {
+                // 모델 그리기 실패: 블록 아이템 아이콘
+                float k = Math.min(availW, availH) / 16f;
+                MatrixStack matrices = context.getMatrices();
+                matrices.push();
+                matrices.translate((x1 + x2) / 2f, (y1 + ry2) / 2f, 0f);
+                matrices.scale(k, k, 1f);
+                matrices.translate(-8f, -8f, 0f);
+                context.drawItem(new ItemStack(item), 0, 0);
+                matrices.pop();
+            } else {
+                // 모델이 없는 블록(물, 불 등)은 대표색 사각형으로 대체
+                int w = Math.max(1, Math.round(pxPerUnit * sx));
+                int h = Math.max(1, Math.round(pxPerUnit * sy));
+                int bx = (x1 + x2) / 2 - w / 2;
+                int by = (y1 + ry2) / 2 - h / 2;
+                int rgb = state.getBlock().getDefaultMapColor().color & 0xFFFFFF;
+                if (rgb != 0) {
+                    context.fill(bx - 1, by - 1, bx + w + 1, by + h + 1, 0xFF000000);
+                    context.fill(bx, by, bx + w, by + h, 0xFF000000 | rgb);
+                }
             }
         }
         context.drawCenteredTextWithShadow(textRenderer, state.getBlock().getName(), (x1 + x2) / 2, y2 - textRenderer.fontHeight - 2, 0xFFFFFFFF);

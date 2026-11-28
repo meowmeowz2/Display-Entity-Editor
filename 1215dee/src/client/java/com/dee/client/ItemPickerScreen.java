@@ -1,13 +1,11 @@
 package com.dee.client;
 
-import org.lwjgl.glfw.GLFW;
 import net.minecraft.util.Formatting;
 import net.minecraft.client.gui.DrawContext;
-import net.minecraft.client.render.RenderLayer;
-import org.lwjgl.glfw.GLFW;
 import net.minecraft.client.gui.widget.ButtonWidget;
 import net.minecraft.client.gui.widget.TextFieldWidget;
 import net.minecraft.client.gui.screen.Screen;
+import net.minecraft.client.render.RenderLayer;
 import net.minecraft.client.search.SearchManager;
 import net.minecraft.client.network.ClientPlayerEntity;
 import net.minecraft.registry.Registries;
@@ -120,7 +118,7 @@ public class ItemPickerScreen extends Screen {
 
         byTab.clear();
         shownTabs.clear();
-        for (ItemGroup tab : ItemGroups.getGroups()) {
+        for (ItemGroup tab : ItemGroups.getGroupsToDisplay()) {
             if (tab.getType() != ItemGroup.Type.CATEGORY) continue; // 핫바/인벤토리 탭은 쓰지 않는다
             List<Entry> list = toEntries(tab.getDisplayStacks(), new HashSet<>());
             if (list.isEmpty()) continue; // 고를 게 없는 탭(블록 모드의 음식 탭 등)은 숨긴다
@@ -208,7 +206,7 @@ public class ItemPickerScreen extends Screen {
         searchBox.setMaxLength(50);
         searchBox.setDrawsBackground(false);
         searchBox.setEditableColor(-1);
-        searchBox.setText(previous);
+                searchBox.setText(previous);
         searchBox.setChangedListener(s -> {
             if (selectedTab.getType() == ItemGroup.Type.SEARCH) {
                 refreshView();
@@ -346,7 +344,8 @@ public class ItemPickerScreen extends Screen {
             matcher = id -> id.getNamespace().contains(namespace) && id.getPath().contains(path);
         }
         List<TagKey<Item>> out = new ArrayList<>();
-        Registries.ITEM.streamTagKeys().forEach(key -> {
+        Registries.ITEM.streamTags().forEach(named -> {
+            TagKey<Item> key = named.getTag();
             if (matcher.test(key.id())) out.add(key);
         });
         return out;
@@ -433,9 +432,11 @@ public class ItemPickerScreen extends Screen {
         return xm >= x && xm <= x + 26 && ym >= y && ym <= y + 32;
     }
 
+    private static final int MOUSE_LEFT = 0;
+
     @Override
     public boolean mouseClicked(double mouseX, double mouseY, int button) {
-        if (button == GLFW.GLFW_MOUSE_BUTTON_LEFT) {
+        if (button == MOUSE_LEFT) {
             if (insideScrollbar(mouseX, mouseY)) {
                 scrolling = canScroll();
                 return true;
@@ -455,7 +456,7 @@ public class ItemPickerScreen extends Screen {
 
     @Override
     public boolean mouseReleased(double mouseX, double mouseY, int button) {
-        if (button == GLFW.GLFW_MOUSE_BUTTON_LEFT) {
+        if (button == MOUSE_LEFT) {
             scrolling = false;
             for (ItemGroup tab : shownTabs) {
                 if (tabClicked(tab, mouseX - leftPos, mouseY - topPos)) {

@@ -1,5 +1,6 @@
 package com.dee.client;
 
+import com.dee.EntityNbt;
 import com.mojang.blaze3d.platform.InputConstants;
 import com.mojang.math.Transformation;
 import net.minecraft.ChatFormatting;
@@ -73,6 +74,7 @@ public class DisplayEditScreen extends Screen {
     private static final int SECTION_SCALE = 1;
     private static final int SECTION_POSITION = 2;
     private static final int SECTION_TAGS = Draft.SECTION_TAGS;
+    private static final int SECTION_ANIMATION = Draft.SECTION_ANIMATION;
 
     private static final int COLOR_OK = 0xFFE0E0E0;
     private static final int COLOR_ERR = 0xFFFF5555;
@@ -306,6 +308,12 @@ public class DisplayEditScreen extends Screen {
                 });
             }
             cy += PITCH;
+        }
+
+        // ▶ 애니메이션 (보간)
+        cy = addSection(SECTION_ANIMATION, "dee.section.animation", cy);
+        if (draft.isSectionOpen(SECTION_ANIMATION)) {
+            cy = addAnimationRows(cy);
         }
 
         // ▶ 태그
@@ -1088,6 +1096,7 @@ public class DisplayEditScreen extends Screen {
         }
         var handler = minecraft.getConnection();
         if (handler != null) {
+            DisplayEditClient.warnIfNoCommandPermission(minecraft);
             handler.sendCommand("kill " + draft.uuid());
         }
         try {
@@ -1132,6 +1141,43 @@ public class DisplayEditScreen extends Screen {
     // ------------------------------------------------------------------
     // 스크롤 박스
     // ------------------------------------------------------------------
+
+    /**
+     * 애니메이션 섹션: 변환 보간 시간 / 보간 시작 지연 / 위치·방향 이동 보간 시간. (모두 틱 단위, 20틱 = 1초)
+     * interpolation_duration 을 0 보다 크게 하면, 시작 지연을 직접 정하지 않았을 때 0 으로 함께 넣어
+     * 변환(위치·회전·크기)을 바꿔 적용하는 즉시 부드럽게 움직이게 한다.
+     */
+    private int addAnimationRows(int cy) {
+        String[] ids = {"interpolation_duration", "start_interpolation", "teleport_duration"};
+        String[] labels = {"dee.label.interp_duration", "dee.label.interp_delay", "dee.label.teleport_duration"};
+        String[] tips = {"dee.tooltip.interp_duration", "dee.tooltip.interp_delay", "dee.tooltip.teleport_duration"};
+        int w = 0;
+        for (String l : labels) w = Math.max(w, font.width(Component.translatable(l)));
+        int animLabelW = w + 6;
+        for (int i = 0; i < ids.length; i++) {
+            final String key = ids[i];
+            addLabel(Component.translatable(labels[i]), left, cy);
+            EditBox f = addScroll(new EditBox(font, left + animLabelW, 0, contentW - animLabelW, ROW_H, Component.empty()), cy);
+            f.setValue(String.valueOf(draft.getInt(key, 0)));
+            f.setTooltip(Tooltip.create(Component.translatable(tips[i])));
+            Predicate<String> filter = key.equals("start_interpolation")
+                    ? s -> s.matches("-?\\d{0,5}") : s -> s.matches("\\d{0,5}");
+            bindFilter(f, filter, s -> {
+                try {
+                    int v = Integer.parseInt(s);
+                    if (key.equals("teleport_duration")) v = Math.min(59, v); // 서버는 0~59 로 맞춘다
+                    draft.setInt(key, v);
+                    if (key.equals("interpolation_duration") && v > 0 && !draft.has("start_interpolation")) {
+                        draft.setInt("start_interpolation", 0);
+                    }
+                } catch (NumberFormatException ignored) {
+                    // "-" 처럼 아직 완성되지 않은 입력은 무시
+                }
+            });
+            cy += PITCH;
+        }
+        return cy;
+    }
 
     /** 접기/펼치기 머리줄. 누르면 Draft 에 상태를 저장하고 화면을 다시 만든다. */
     private int addSection(int index, String titleKey, int cy) {

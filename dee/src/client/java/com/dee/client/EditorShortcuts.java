@@ -1,96 +1,67 @@
 package com.dee.client;
 
-import com.dee.DisplayEntityEditor;
 import com.mojang.blaze3d.platform.InputConstants;
+import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 
-import java.lang.reflect.Method;
-import java.lang.reflect.Modifier;
-
 /**
- * 에디터 모드의 편집 단축키. 다른 에디터와 같은 관습이라 Ctrl / Shift 와 글자를 물리 키로 직접 읽는다.
+ * 에디터 모드의 편집 단축키. 다른 에디터와 같은 관습으로 Ctrl(다중 선택 키) / Shift 와 글자를 함께 쓴다.
+ * 글자 키는 조작 설정(KeyMapping)에서 바꿀 수 있다. 아래는 기본값이다.
  *   Ctrl+Z 되돌리기 · Ctrl+Shift+Z / Ctrl+Y 다시 실행 · Ctrl+X 잘라내기 · Ctrl+C 복사 · Ctrl+V 붙여넣기
  *   (Ctrl+Z / Ctrl+Y 는 누르고 있으면 여러 단계를 연달아 실행한다)
  *   Ctrl+D 복제 · Ctrl+A 모두 선택 · Ctrl+G 그룹 · Ctrl+Shift+G 그룹 해제 · Delete 삭제
+ *   Ctrl+S 템플릿으로 저장 (이름을 적는 창이 뜬다) · Ctrl+O 템플릿 라이브러리
  */
 final class EditorShortcuts {
     private EditorShortcuts() {}
 
-    private static final int[] KEYS = {
+    /** 단축키 동작. 순서는 {@link #DEFAULT_KEYS} / {@link #NAMES} 와 같다. */
+    private static final int UNDO = 0, REDO = 1, CUT = 2, COPY = 3, PASTE = 4, DUPLICATE = 5, SELECT_ALL = 6,
+            GROUP = 7, DELETE = 8, SAVE = 9, LIBRARY = 10, HELP = 11;
+    private static final int[] DEFAULT_KEYS = {
             InputConstants.KEY_Z, InputConstants.KEY_Y, InputConstants.KEY_X, InputConstants.KEY_C,
             InputConstants.KEY_V, InputConstants.KEY_D, InputConstants.KEY_A, InputConstants.KEY_G,
-            InputConstants.KEY_DELETE
+            InputConstants.KEY_DELETE, InputConstants.KEY_S, InputConstants.KEY_O, InputConstants.KEY_H
     };
+    private static final String[] NAMES = {
+            "undo", "redo", "cut", "copy", "paste", "duplicate", "select_all",
+            "group", "delete", "save_template", "template_library", "help"
+    };
+    private static final int COUNT = NAMES.length;
+    /** 조작 설정에 등록된 단축키. register() 전에는 null. */
+    private static KeyMapping[] mappings;
+
+    /** 클라이언트 초기화 때 한 번 부른다. 단축키를 조작 설정에 등록한다. (번역 키: key.dee.<이름>) */
+    static void register(KeyMapping.Category category) {
+        mappings = new KeyMapping[COUNT];
+        for (int i = 0; i < COUNT; i++) {
+            mappings[i] = KeyMappingHelper.registerKeyMapping(new KeyMapping(
+                    "key.dee." + NAMES[i], InputConstants.Type.KEYBOARD, DEFAULT_KEYS[i], category));
+        }
+    }
+
+    private static boolean down(int action) {
+        return mappings != null && mappings[action].isDown();
+    }
+
     /** 지난 틱에 눌려 있었는지. 새로 눌린 순간만 한 번 처리하기 위해 기억한다. */
-    private static final boolean[] held = new boolean[KEYS.length];
+    private static final boolean[] held = new boolean[COUNT];
     /** 계속 눌러 온 틱 수. Ctrl+Z / Ctrl+Y 를 누르고 있으면 여러 단계를 연달아 되돌리거나 다시 실행하는 데 쓴다. */
-    private static final int[] holdTicks = new int[KEYS.length];
+    private static final int[] holdTicks = new int[COUNT];
     private static final int REPEAT_DELAY = 8;  // 0.4초 뒤부터
     private static final int REPEAT_EVERY = 2;  // 0.1초마다 한 단계
 
-    private static Method isKeyDown;
-    private static int isKeyDownShape; // 1: (int key)  2: (Window, int key)  3: (long handle, int key)
-    private static boolean lookedUp;
-    private static boolean warned;
-
-    /**
-     * 물리 키가 눌려 있는지. InputConstants.isKeyDown 은 버전마다 인자가 달라서(키만 받거나, Window/핸들과 키를 받는다)
-     * 메서드 모양을 보고 맞는 호출을 고른다. 쓸 수 있는 모양이 없으면 한 번 경고를 남기고 항상 false 를 돌려준다.
-     */
+    /** 물리 키가 눌려 있는지. (26.3 의 InputConstants.isKeyDown(int) 를 그대로 쓴다) */
     static boolean isDown(Minecraft client, int key) {
-        if (!lookedUp) {
-            lookedUp = true;
-            for (Method m : InputConstants.class.getDeclaredMethods()) {
-                if (!m.getName().equals("isKeyDown") || !Modifier.isStatic(m.getModifiers())
-                        || m.getReturnType() != boolean.class) continue;
-                Class<?>[] p = m.getParameterTypes();
-                int shape = 0;
-                if (p.length == 1 && p[0] == int.class) shape = 1;
-                else if (p.length == 2 && p[1] == int.class && p[0].isInstance(client.getWindow())) shape = 2;
-                else if (p.length == 2 && p[0] == long.class && p[1] == int.class) shape = 3;
-                if (shape != 0) {
-                    try {
-                        m.setAccessible(true);
-                        isKeyDown = m;
-                        isKeyDownShape = shape;
-                        break;
-                    } catch (RuntimeException ignored) {
-                        // 다음 후보를 본다
-                    }
-                }
-            }
-        }
-        if (isKeyDown == null) {
-            if (!warned) {
-                warned = true;
-                DisplayEntityEditor.LOGGER.warn("InputConstants.isKeyDown 의 사용 가능한 시그니처를 찾지 못해 편집 단축키가 꺼집니다");
-            }
-            return false;
-        }
-        try {
-            Object window = client.getWindow();
-            Object result;
-            if (isKeyDownShape == 1) {
-                result = isKeyDown.invoke(null, key);
-            } else if (isKeyDownShape == 2) {
-                result = isKeyDown.invoke(null, window, key);
-            } else {
-                long handle = (Long) window.getClass().getMethod("handle").invoke(window);
-                result = isKeyDown.invoke(null, handle, key);
-            }
-            return Boolean.TRUE.equals(result);
-        } catch (ReflectiveOperationException | RuntimeException e) {
-            isKeyDown = null; // 호출에 실패하면 더는 시도하지 않는다
-            return false;
-        }
+        return InputConstants.isKeyDown(key);
     }
 
     private static boolean helpHeld;
 
-    /** 도움말 키(H)가 이번 틱에 새로 눌렸는지. (도움말 토글용) */
+    /** 도움말 키(기본 H)가 이번 틱에 새로 눌렸는지. (도움말 토글용) */
     static boolean helpPressed(Minecraft client) {
-        boolean now = isDown(client, InputConstants.KEY_H);
+        boolean now = down(HELP);
         boolean fresh = now && !helpHeld;
         helpHeld = now;
         return fresh;
@@ -125,6 +96,8 @@ final class EditorShortcuts {
         if (modifierHeld) {
             suppressing = true;
             for (KeyMapping k : movementKeys(client)) k.setDown(false);
+            // Ctrl 을 누른 채 L 을 눌러도 바닐라 발전 화면이 열리지 않게 눌림을 비운다
+            while (client.options.keyAdvancements.consumeClick()) { /* 소비 */ }
         } else {
             releaseMovement();
         }
@@ -146,8 +119,8 @@ final class EditorShortcuts {
      * 그때 누르고 있던 키가 나중에 "새로 눌림"으로 잘못 처리되지 않는다.
      */
     static void sync(Minecraft client) {
-        for (int i = 0; i < KEYS.length; i++) {
-            held[i] = isDown(client, KEYS[i]);
+        for (int i = 0; i < COUNT; i++) {
+            held[i] = down(i);
             holdTicks[i] = 0;
         }
     }
@@ -156,14 +129,14 @@ final class EditorShortcuts {
     static void poll(Minecraft client) {
         boolean ctrl = ctrlDown(client);
         boolean shift = shiftDown(client);
-        for (int i = 0; i < KEYS.length; i++) {
-            boolean now = isDown(client, KEYS[i]);
+        for (int i = 0; i < COUNT; i++) {
+            if (i == HELP) continue; // 도움말은 helpPressed 가 따로 처리한다
+            boolean now = down(i);
             boolean fresh = now && !held[i];
             boolean repeat = false;
             if (now && held[i]) {
                 holdTicks[i]++;
-                int k = KEYS[i];
-                repeat = (k == InputConstants.KEY_Z || k == InputConstants.KEY_Y)
+                repeat = (i == UNDO || i == REDO)
                         && holdTicks[i] >= REPEAT_DELAY && (holdTicks[i] - REPEAT_DELAY) % REPEAT_EVERY == 0;
             } else {
                 holdTicks[i] = 0;
@@ -171,30 +144,35 @@ final class EditorShortcuts {
             held[i] = now;
             if (!fresh && !repeat) continue;
 
-            int key = KEYS[i];
-            if (key == InputConstants.KEY_DELETE) {
+            if (i == DELETE) {
                 if (!ctrl) EditorOps.deleteSelection(client, false);
                 continue;
             }
             if (!ctrl) continue;
-            if (key == InputConstants.KEY_Z) {
-                if (shift) EditorOps.redo(client);
-                else EditorOps.undo(client);
-            } else if (key == InputConstants.KEY_Y) {
-                EditorOps.redo(client);
-            } else if (key == InputConstants.KEY_X) {
-                EditorOps.deleteSelection(client, true);
-            } else if (key == InputConstants.KEY_C) {
-                EditorOps.copy(client);
-            } else if (key == InputConstants.KEY_V) {
-                EditorOps.paste(client);
-            } else if (key == InputConstants.KEY_D) {
-                EditorOps.duplicate(client);
-            } else if (key == InputConstants.KEY_A) {
-                GizmoEditor.selectAllNearby(client);
-            } else if (key == InputConstants.KEY_G) {
-                if (shift) GizmoEditor.ungroupSelection();
-                else GizmoEditor.groupSelection();
+            switch (i) {
+                case UNDO -> {
+                    if (shift) EditorOps.redo(client);
+                    else EditorOps.undo(client);
+                }
+                case REDO -> EditorOps.redo(client);
+                case CUT -> EditorOps.deleteSelection(client, true);
+                case COPY -> EditorOps.copy(client);
+                case PASTE -> EditorOps.paste(client);
+                case DUPLICATE -> EditorOps.duplicate(client);
+                case SELECT_ALL -> GizmoEditor.selectAllNearby(client);
+                case GROUP -> {
+                    if (shift) GizmoEditor.ungroupSelection();
+                    else GizmoEditor.groupSelection();
+                }
+                case SAVE -> {
+                    EditorOps.promptSaveTemplate(client);
+                    if (client.gui.screen() != null) return; // 이름 입력 창이 열렸으면 이번 틱의 나머지 처리는 하지 않는다
+                }
+                case LIBRARY -> {
+                    client.gui.setScreen(new TemplateLibraryScreen());
+                    return; // 화면이 열렸으니 이번 틱의 나머지 처리는 하지 않는다
+                }
+                default -> { }
             }
         }
     }

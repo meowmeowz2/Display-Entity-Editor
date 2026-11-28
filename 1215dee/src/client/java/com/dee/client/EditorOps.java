@@ -240,7 +240,7 @@ final class EditorOps {
         HitResult hit = client.crosshairTarget;
         if (hit != null && hit.getType() == HitResult.Type.BLOCK) return hit.getPos();
         PlayerEntity player = client.player;
-        return player.getEyePos().add(player.getRotationVector().multiply(4.0));
+        return player.getCameraPosVec(1.0f).add(player.getRotationVector().multiply(4.0));
     }
 
     private static void place(MinecraftClient client, List<EntitySnapshot> source, List<List<Integer>> groups,

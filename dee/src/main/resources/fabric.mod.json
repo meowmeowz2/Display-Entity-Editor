@@ -3,7 +3,7 @@
 	"id": "dee",
 	"version": "${version}",
 	"name": "Display Entity Editor",
-	"icon": "assets/displayentityeditor/icon.png",
+	"icon": "assets/dee/icon.png",
 	"authors": [
 		"BKGpolar"
 	],
@@ -15,7 +15,6 @@
 	"description": "Edit display entities with a GUI instead of commands.",
 	"environment": "*",
 	"entrypoints": {
-		"main": ["com.dee.client.DisplayEditMod"],
 		"client": ["com.dee.client.DisplayEditClient"]
 	},
 	"depends": {

@@ -1,6 +1,5 @@
 package com.dee.client;
 
-import org.lwjgl.glfw.GLFW;
 import net.minecraft.util.math.AffineTransformation;
 import net.minecraft.client.option.KeyBinding;
 import net.minecraft.client.MinecraftClient;
@@ -19,6 +18,7 @@ import net.minecraft.util.math.MathHelper;
 import net.minecraft.entity.decoration.DisplayEntity;
 import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.util.math.Vec3d;
+import org.lwjgl.glfw.GLFW;
 import org.joml.Matrix4f;
 import org.joml.Quaternionf;
 import org.joml.Vector3f;
@@ -106,8 +106,7 @@ final class GizmoEditor {
     private static boolean snapFine;
     /**
      * 드래그 중 숫자 입력에 쓰는 물리 키. 인덱스 규칙은 typeChar() 와 같다:
-     * 0-9, '.', '-', Backspace, Enter, 키패드 0-9, 키패드 '.', '-', Enter.
-     * 키 코드는 버전마다 달라질 수 있어서 숫자를 직접 쓰지 않고 InputConstants 의 상수를 이름으로 찾는다. (없으면 -1 = 사용 안 함)
+     * 0-9, '.', '-', Backspace, Enter, 키패드 0-9, 키패드 '.', '-', Enter, ←, →, Tab.
      */
     private static final int[] TYPE_KEYS = buildTypeKeys();
     private static final boolean[] typedHeld = new boolean[TYPE_KEYS.length];

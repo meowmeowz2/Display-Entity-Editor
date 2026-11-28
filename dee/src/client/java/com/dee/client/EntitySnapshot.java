@@ -1,10 +1,13 @@
 package com.dee.client;
 
+import com.dee.EntityNbt;
+import net.minecraft.client.Minecraft;
 import net.minecraft.core.UUIDUtil;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.FloatTag;
 import net.minecraft.nbt.IntArrayTag;
 import net.minecraft.nbt.ListTag;
+import net.minecraft.nbt.NumericTag;
 import net.minecraft.nbt.Tag;
 import net.minecraft.world.entity.Display;
 import net.minecraft.world.phys.Vec3;
@@ -12,12 +15,13 @@ import net.minecraft.world.phys.Vec3;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Optional;
 import java.util.UUID;
 
 /**
  * 디스플레이 엔티티 하나의 "그 순간의 모습". 되돌리기/복사/붙여넣기가 쓴다.
- * 클라이언트 엔티티에서 읽기 때문에 서버 전용인 Tags 는 들어 있지 않다.
- * (되돌리기로 다시 만들거나 붙여넣은 엔티티에는 태그가 없고, UI 로 바꾼 태그는 되돌리기에 포함되지 않는다)
+ * Tags 는 서버에만 있어서 싱글플레이(통합 서버)에서만 담긴다. 멀티플레이에서는 태그가 빠진다.
+ * CustomName / CustomNameVisible / Glowing 은 클라이언트에 동기화되므로 어디서나 담긴다.
  */
 final class EntitySnapshot {
     /** 보존/복원하는 NBT 키. Pos / Rotation 은 따로 가진다. */
@@ -25,7 +29,9 @@ final class EntitySnapshot {
             "text", "line_width", "background", "text_opacity", "alignment", "shadow", "see_through",
             "default_background", "block_state", "item", "item_display", "transformation", "billboard",
             "brightness", "view_range", "shadow_radius", "shadow_strength", "glow_color_override",
-            "width", "height", "interpolation_duration", "teleport_duration"
+            "width", "height", "interpolation_duration", "teleport_duration",
+            // 모든 엔티티 공통. (Tags 는 싱글플레이에서만 읽을 수 있다. DisplayEditClient.mergeServerTags 참고)
+            "Tags", "CustomName", "CustomNameVisible", "Glowing"
     };
 
     final UUID id;
@@ -47,6 +53,7 @@ final class EntitySnapshot {
 
     static EntitySnapshot of(Display e) {
         CompoundTag full = EntityNbt.save(e);
+        DisplayEditClient.mergeServerTags(Minecraft.getInstance(), e, full);
         CompoundTag data = new CompoundTag();
         for (String key : KEYS) {
             Tag t = full.get(key);
@@ -78,6 +85,61 @@ final class EntitySnapshot {
         rot.add(FloatTag.valueOf(pitch));
         nbt.put("Rotation", rot);
         return String.format(Locale.ROOT, "summon %s %.5f %.5f %.5f %s", type, pos.x, pos.y, pos.z, nbt);
+    }
+
+    /**
+     * 내보내기용 summon 명령. summonCommand 와 같지만 UUID 가 없다.
+     * (같은 파일을 여러 번 실행하거나 다른 월드에서 써도 UUID 가 겹치지 않는다)
+     */
+    String exportCommand() {
+        CompoundTag nbt = data.copy();
+        ListTag rot = new ListTag();
+        rot.add(FloatTag.valueOf(yaw));
+        rot.add(FloatTag.valueOf(pitch));
+        nbt.put("Rotation", rot);
+        return String.format(Locale.ROOT, "summon %s %.5f %.5f %.5f %s", type, pos.x, pos.y, pos.z, nbt);
+    }
+
+    /**
+     * "summon text_display x y z {nbt}" 한 줄을 읽어 새 UUID 의 모습으로 만든다.
+     * 지원하는 엔티티가 아니거나 형식이 틀리면 empty. 알 수 없는 NBT 키는 버린다. (KEYS 만 가져온다)
+     */
+    static Optional<EntitySnapshot> fromSummon(String line) {
+        String s = line.trim();
+        if (!s.startsWith("summon ")) return Optional.empty();
+        String[] head = s.split("\\s+", 6);
+        if (head.length < 5) return Optional.empty();
+        String type = head[1].startsWith("minecraft:") ? head[1].substring("minecraft:".length()) : head[1];
+        if (!type.equals("text_display") && !type.equals("block_display") && !type.equals("item_display")) {
+            return Optional.empty();
+        }
+        double x, y, z;
+        try {
+            x = Double.parseDouble(head[2]);
+            y = Double.parseDouble(head[3]);
+            z = Double.parseDouble(head[4]);
+        } catch (NumberFormatException e) {
+            return Optional.empty();
+        }
+        CompoundTag nbt = new CompoundTag();
+        if (head.length == 6 && !head[5].isBlank()) {
+            Optional<Tag> parsed = Draft.parseSnbt(head[5].trim());
+            if (parsed.isEmpty() || !(parsed.get() instanceof CompoundTag c)) return Optional.empty();
+            nbt = c;
+        }
+        float yaw = 0f;
+        float pitch = 0f;
+        ListTag rot = nbt.getListOrEmpty("Rotation");
+        if (rot.size() >= 2) {
+            if (rot.get(0) instanceof NumericTag a) yaw = a.floatValue();
+            if (rot.get(1) instanceof NumericTag b) pitch = b.floatValue();
+        }
+        CompoundTag data = new CompoundTag();
+        for (String key : KEYS) {
+            Tag t = nbt.get(key);
+            if (t != null) data.put(key, t.copy());
+        }
+        return Optional.of(new EntitySnapshot(UUID.randomUUID(), type, new Vec3(x, y, z), yaw, pitch, data));
     }
 
     String killCommand() {

@@ -12,26 +12,23 @@ import java.util.List;
 import java.util.Optional;
 
 /**
- * 메인 화면에서 다루지 않는 나머지 NBT 키(디스플레이 종류별)를 SNBT 문자열로 수정하는 화면.
+ * 메인 화면에서 다루지 않는 나머지 NBT 키(디스플레이 종류별. 보간 시간 3종은 메인 화면의 애니메이션 섹션에서 다룬다)를 SNBT 문자열로 수정하는 화면.
  * 빈 칸 = 값 제거, 빨간 글씨 = 문법 오류(저장 안 됨). 마우스 휠로 스크롤.
  */
 public class AdvancedNbtScreen extends Screen {
-    /** 메인 화면에서 다루지 않는 키들. DisplayEditMod.ALLOWED 와 맞춰서 유지하세요. */
+    /** 메인 화면에서 다루지 않는 키들. 서버에 보내는 편집 명령(DisplayEditClient/Draft)이 다루는 키와 맞춰서 유지하세요. */
     private static final List<String> TEXT_KEYS = List.of(
             "text", "transformation", "brightness", "view_range",
-            "shadow_radius", "shadow_strength", "width", "height",
-            "interpolation_duration", "start_interpolation", "teleport_duration"
+            "shadow_radius", "shadow_strength", "width", "height"
     );
     private static final List<String> BLOCK_KEYS = List.of(
             "block_state", "transformation", "brightness", "view_range",
-            "shadow_radius", "shadow_strength", "width", "height",
-            "interpolation_duration", "start_interpolation", "teleport_duration"
+            "shadow_radius", "shadow_strength", "width", "height"
     );
 
     private static final List<String> ITEM_KEYS = List.of(
             "item", "transformation", "brightness", "view_range",
-            "shadow_radius", "shadow_strength", "width", "height",
-            "interpolation_duration", "start_interpolation", "teleport_duration"
+            "shadow_radius", "shadow_strength", "width", "height"
     );
 
     private static final int LABEL_W = 130;

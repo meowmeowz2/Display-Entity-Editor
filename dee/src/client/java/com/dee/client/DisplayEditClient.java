@@ -1,5 +1,7 @@
 package com.dee.client;
 
+import com.dee.DisplayEntityEditor;
+import com.dee.EntityNbt;
 import com.mojang.blaze3d.platform.InputConstants;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
@@ -11,18 +13,16 @@ import net.fabricmc.fabric.api.event.player.AttackEntityCallback;
 import net.fabricmc.fabric.api.event.player.UseBlockCallback;
 import net.fabricmc.fabric.api.event.player.UseEntityCallback;
 import net.fabricmc.fabric.api.event.player.UseItemCallback;
+import com.mojang.math.Transformation;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.PauseScreen;
 import net.minecraft.nbt.CompoundTag;
-import net.minecraft.nbt.ListTag;
-import net.minecraft.nbt.NbtOps;
-import net.minecraft.nbt.NumericTag;
 import net.minecraft.nbt.Tag;
 import net.minecraft.network.chat.Component;
-import net.minecraft.network.chat.ComponentSerialization;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.permissions.Permissions;
 import net.minecraft.util.FormattedCharSequence;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.Display;
@@ -35,6 +35,10 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
+import org.joml.Matrix4d;
+import org.joml.Quaterniond;
+import org.joml.Quaternionfc;
+import org.joml.Vector3d;
 
 import java.util.HashMap;
 import java.util.List;
@@ -44,17 +48,48 @@ import java.util.UUID;
 
 /** 클라이언트 전용 진입점. 서버에 모드가 없어도 동작한다. */
 public class DisplayEditClient implements ClientModInitializer {
-    /** 선택 가능 거리 */
-    private static final double REACH = 8.0;
     /** 텍스트 영역 가장자리에 더해 주는 여유 (작은 텍스트도 쉽게 맞추기 위함) */
     private static final double MARGIN = 0.2;
-    /** true 면 채팅/액션바에 진단 메시지를 띄운다. 문제 해결되면 false 로 */
-    private static final boolean DEBUG = true;
-    /** 텍스트 크기 계산 결과를 재사용하는 틱 수 */
-    private static final int CACHE_TICKS = 10;
+    /**
+     * 선택 영역 계산 결과를 재사용하는 틱 수.
+     * 에디터가 편집하면(GizmoEditor.editEpoch) 바로 버리므로 길게 잡아도 된다. 이 시간은 다른 플레이어/명령 블록이
+     * 바꾼 것을 따라잡는 데만 쓰인다. (이제 NBT 를 만들지 않고 렌더 상태를 직접 읽어서 한 번 계산하는 비용도 작다)
+     */
+    private static final int CACHE_TICKS = 40;
 
-    /** 화면상 텍스트 영역(대략). center 는 월드 좌표, half* 는 여유 포함 절반 크기 */
-    private record Visual(Vec3 center, double halfW, double halfH, long time) {}
+    /**
+     * 선택용 영역. center 는 월드 좌표, half* 는 여유 포함 절반 크기(근사 판정에만 쓴다).
+     * worldToLocal 이 있으면(exact) 실제 변환을 반영한 상자로 판정한다: 시선을 로컬 공간으로 옮겨
+     * [localLo - localMargin, localHi + localMargin] 상자와 만나는지 본다.
+     */
+    private record Visual(Vec3 center, double halfW, double halfH, long time,
+                          Vec3 pos, Matrix4d worldToLocal, double[] localMargin,
+                          double[] localLo, double[] localHi, int epoch) {
+        /** 근사 영역 */
+        Visual(Vec3 center, double halfW, double halfH, long time) {
+            this(center, halfW, halfH, time, null, null, null, null, null, 0);
+        }
+
+        /**
+         * 캐시에 넣을 때 엔티티 위치와 편집 횟수(GizmoEditor.editEpoch)를 기억해 두는 복사본.
+         * 엔티티가 움직였거나 에디터가 뭔가 편집했으면 캐시를 버린다.
+         */
+        Visual at(Vec3 position, int editEpoch) {
+            return new Visual(center, halfW, halfH, time, position, worldToLocal, localMargin, localLo, localHi, editEpoch);
+        }
+
+        /** true 면 실제(회전/크기 반영) 상자로 판정한다. */
+        boolean exact() {
+            return worldToLocal != null;
+        }
+    }
+
+    /** 블록 디스플레이 선택 상자에 더해 주는 여유(월드 블록 단위). 아주 얇은 판도 겨눌 수 있게 한다. */
+    private static final double BLOCK_MARGIN = 0.03;
+    /** 아이템 디스플레이는 모델이 얇은 경우가 많아 조금 더 넉넉하게 */
+    private static final double ITEM_MARGIN = 0.08;
+    /** 텍스트 판의 두께 방향 여유 */
+    private static final double TEXT_DEPTH_MARGIN = 0.1;
 
     private final Map<Integer, Visual> visualCache = new HashMap<>();
     private static final int VISUAL_BUDGET_PER_TICK = 12;
@@ -63,6 +98,8 @@ public class DisplayEditClient implements ClientModInitializer {
     private static KeyMapping OPEN_EDITOR;
     /** 에디터 모드에서 누른 채 클릭하면 선택에 추가/제거. 기본값은 왼쪽 Ctrl 이고 조작 설정에서 바꿀 수 있다. */
     static KeyMapping MULTI_SELECT;
+    /** 설정 화면 열기. 기본은 지정 안 됨(조작 설정에서 고른다). */
+    private static KeyMapping OPEN_SETTINGS;
 
     /** "내 위치로" 지정을 기다리는 편집 초안. null 이면 대기 중이 아니다. */
     private static Draft pendingPlacement;
@@ -86,6 +123,7 @@ public class DisplayEditClient implements ClientModInitializer {
     public static void beginEditorFromDraft(Minecraft client, Draft draft) {
         var handler = client.getConnection();
         if (handler == null) return;
+        warnIfNoCommandPermission(client);
         UUID id = UUID.randomUUID();
         handler.sendCommand(draft.buildSummonCommand(id));
         client.gui.setScreen(null);
@@ -102,7 +140,7 @@ public class DisplayEditClient implements ClientModInitializer {
     public void onInitializeClient() {
         // 카테고리 번역 키: key.category.dee.main (lang 파일 참고)
         KeyMapping.Category category = KeyMapping.Category.register(
-                Identifier.fromNamespaceAndPath(DisplayEditMod.MOD_ID, "main"));
+                Identifier.fromNamespaceAndPath(DisplayEntityEditor.MOD_ID, "main"));
 
         // 26.3: GLFW 대신 SDL. InputConstants.Type.KEYSYM -> KEYBOARD, GLFW.GLFW_KEY_G -> InputConstants.KEY_G
         OPEN_EDITOR = KeyMappingHelper.registerKeyMapping(new KeyMapping(
@@ -118,6 +156,15 @@ public class DisplayEditClient implements ClientModInitializer {
                 category
         ));
 
+        OPEN_SETTINGS = KeyMappingHelper.registerKeyMapping(new KeyMapping(
+                "key.dee.settings",
+                InputConstants.Type.KEYBOARD,
+                InputConstants.UNKNOWN.getValue(),
+                category
+        ));
+        DeeSettings.load();
+        EditorShortcuts.register(category); // 되돌리기/복사/붙여넣기 등 편집 단축키 (조작 설정에서 변경 가능)
+
         // 빈손으로 허공을 우클릭하면 UseItemCallback 이 호출되지 않고, 디스플레이 엔티티는
         // 히트박스가 없어 UseEntityCallback 도 호출되지 않는다. 그래서 틱에서 우클릭 키를 직접 확인한다.
         // START_CLIENT_TICK 은 바닐라 입력 처리보다 먼저 실행되므로 여기서 키 입력을 소비하면 기본 동작이 막힌다.
@@ -126,7 +173,7 @@ public class DisplayEditClient implements ClientModInitializer {
         // 기즈모는 HUD 에 그린다. (월드 렌더 API 는 버전마다 크게 바뀌어서 HUD API 만 사용)
         HudElementRegistry.attachElementBefore(
                 VanillaHudElements.CHAT,
-                Identifier.fromNamespaceAndPath(DisplayEditMod.MOD_ID, "gizmo"),
+                Identifier.fromNamespaceAndPath(DisplayEntityEditor.MOD_ID, "gizmo"),
                 (graphics, deltaTracker) -> GizmoEditor.render(
                         Minecraft.getInstance(), graphics, deltaTracker.getGameTimeDeltaPartialTick(false)));
 
@@ -150,9 +197,14 @@ public class DisplayEditClient implements ClientModInitializer {
         if (player == null || client.level == null) {
             visualCache.clear();
             pendingPlacement = null;
+            warnedNoPermission = false;
             EditorHistory.clear(); // 월드를 나가면 되돌리기 기록도 버린다
             GizmoEditor.exit();
             return;
+        }
+
+        while (OPEN_SETTINGS.consumeClick()) {
+            if (client.gui.screen() == null) client.gui.setScreen(new SettingsScreen());
         }
 
         // 위치 지정 대기 중에는 다른 입력(Shift+우클릭, 새로 만들기)을 모두 막는다
@@ -164,7 +216,8 @@ public class DisplayEditClient implements ClientModInitializer {
         // 에디터 모드: 입력은 전부 GizmoEditor 가 처리한다 (ESC 종료, 핸들 드래그, 우클릭 UI 등)
         if (GizmoEditor.isActive()) {
             boolean noScreen = client.gui.screen() == null;
-            Display hovered = noScreen ? pick(client, player) : null;
+            // 드래그 중에는 바라보는 것을 쓰지 않으므로 계산하지 않는다. (드래그 중에는 캐시도 계속 무효가 된다)
+            Display hovered = noScreen && !GizmoEditor.isDragging() ? pick(client, player) : null;
             GizmoEditor.tick(client, player, hovered);
 
             // 에디터 모드 중 G
@@ -199,13 +252,13 @@ public class DisplayEditClient implements ClientModInitializer {
                 openEditorScreen(client, target);
                 return;
             }
-        } else if (DEBUG && ready && client.options.keyUse.isDown() && player.tickCount % 20 == 0) {
+        } else if (DeeSettings.debug && ready && client.options.keyUse.isDown() && player.tickCount % 20 == 0) {
             player.sendOverlayMessage(prefixed(Component.translatable("dee.chat.not_found")));
         }
 
         // 키바인드 (웅크리지 않아도 됨)
         //  - 바라보는 디스플레이가 있으면: UI 없이 바로 에디터 모드
-        //  - 없으면: 새로 만들기 UI (거기서 [에디터 모드] 버튼으로 진입)
+        //  - 없으면: 선택 없는 에디터 모드 (여기서 G 를 한 번 더 누르면 새로 만들기 UI)
         // 눌림은 항상 소비한다.
         while (OPEN_EDITOR.consumeClick()) {
             if (!creative) {
@@ -218,8 +271,10 @@ public class DisplayEditClient implements ClientModInitializer {
                 chat(client, Component.translatable("dee.chat.gizmo_enter"));
                 return;
             }
-            Vec3 p = player.position();
-            client.gui.setScreen(new DisplayEditScreen(Draft.forNew(p.x, p.y, p.z)));
+            // 바라보는 디스플레이가 없으면: 먼저 선택 없는 에디터 모드로 들어간다.
+            // (에디터 모드 중 G 를 한 번 더 누르면 위쪽 분기에서 새로 만들기 UI 가 열린다)
+            GizmoEditor.beginEmpty();
+            chat(client, Component.translatable("dee.chat.gizmo_enter"));
             return;
         }
     }
@@ -267,7 +322,7 @@ public class DisplayEditClient implements ClientModInitializer {
      * 싱글플레이(통합 서버)에서는 서버 쪽 같은 엔티티에서 읽어 와서 nbt 에 넣는다.
      * 멀티플레이에서는 읽을 수 없으므로 그대로 둔다. (적용은 /tag add|remove 라서 기존 태그는 지워지지 않는다)
      */
-    private static void mergeServerTags(Minecraft client, Display target, CompoundTag nbt) {
+    static void mergeServerTags(Minecraft client, Display target, CompoundTag nbt) {
         var server = client.getSingleplayerServer();
         if (server == null) return;
         try {
@@ -287,6 +342,20 @@ public class DisplayEditClient implements ClientModInitializer {
         return message;
     }
 
+    /** 이번 접속에서 명령 권한 경고를 이미 띄웠는지. 월드를 나가면 다시 띄울 수 있게 풀린다. */
+    private static boolean warnedNoPermission;
+
+    /**
+     * 모든 편집은 명령(summon / data modify / kill ...)으로 서버에 보내므로 OP 권한(게임마스터)이 없으면 적용되지 않는다.
+     * 서버가 실패를 알려 주는 방식에만 기대지 않고, 보내기 전에 클라이언트가 아는 권한으로 한 번 안내한다.
+     */
+    static void warnIfNoCommandPermission(Minecraft client) {
+        if (warnedNoPermission || client.player == null) return;
+        if (client.player.permissions().hasPermission(Permissions.COMMANDS_GAMEMASTER)) return;
+        warnedNoPermission = true;
+        chat(client, Component.translatable("dee.chat.no_permission"));
+    }
+
     static void chat(Minecraft client, Component message) {
         if (client.player != null) client.player.sendSystemMessage(prefixed(message));
     }
@@ -294,6 +363,21 @@ public class DisplayEditClient implements ClientModInitializer {
     // ------------------------------------------------------------------
     // 타겟 선택
     // ------------------------------------------------------------------
+
+    /** 후보 중 가장 좋은 것을 고르는 도우미. 근사 영역(text/item)과 블록 상자를 따로 들고 있다가 가까운 쪽을 고른다. */
+    private static final class Best {
+        Display approx;
+        double score = Double.MAX_VALUE;
+        double along = Double.MAX_VALUE;
+        Display block;
+        double blockDist = Double.MAX_VALUE;
+
+        Display result() {
+            // 근사 영역과 블록 상자가 둘 다 맞으면 눈에 더 가까운 쪽
+            if (block != null && (approx == null || blockDist <= along)) return block;
+            return approx;
+        }
+    }
 
     /**
      * 디스플레이 엔티티는 히트박스가 없어 일반 크로스헤어 타겟팅이 안 된다.
@@ -304,97 +388,190 @@ public class DisplayEditClient implements ClientModInitializer {
         Vec3 dir = player.getViewVector(1.0f);
 
         // 시선 앞에 블록이 있으면 그 뒤의 엔티티는 무시
-        HitResult blockHit = player.pick(REACH, 1.0f, false);
+        HitResult blockHit = player.pick(DeeSettings.reach, 1.0f, false);
         double blockDist = blockHit.getType() == HitResult.Type.MISS
                 ? Double.MAX_VALUE : blockHit.getLocation().distanceTo(eye);
 
-        AABB area = player.getBoundingBox().inflate(REACH + 4.0);
+        AABB area = player.getBoundingBox().inflate(DeeSettings.reach + 4.0);
         visualBudget = VISUAL_BUDGET_PER_TICK;
         long now = client.level.getGameTime();
 
-        Display best = null;
-        double bestScore = Double.MAX_VALUE;
+        Best target = new Best();
         for (Display e : client.level.getEntitiesOfClass(Display.class, area, x -> x instanceof TextDisplay || x instanceof BlockDisplay || x instanceof ItemDisplay)) {
             Visual v = visualOf(client, e, now);
             if (v == null) continue;
 
+            if (v.exact()) {
+                double t = rayHit(v, eye, dir);
+                if (t < 0 || t > DeeSettings.reach || t > blockDist + 0.25) continue;
+                if (t < target.blockDist) {
+                    target.block = e;
+                    target.blockDist = t;
+                }
+                continue;
+            }
+
             Vec3 rel = v.center().subtract(eye);
             double along = rel.dot(dir);
-            if (along < 0 || along > REACH + v.halfW() || along > blockDist + 0.5) continue;
+            if (along < 0 || along > DeeSettings.reach + v.halfW() || along > blockDist + v.halfW() + 0.5) continue;
 
             // 시선 직선에서 영역 중심까지의 어긋남 (세로/가로를 영역 크기로 나눠 비교)
             Vec3 off = rel.subtract(dir.scale(along));
             double score = Math.max(Math.abs(off.y) / v.halfH(), Math.hypot(off.x, off.z) / v.halfW());
-            if (score <= 1.0 && score < bestScore) {
-                best = e;
-                bestScore = score;
+            if (score <= 1.0 && score < target.score) {
+                target.approx = e;
+                target.score = score;
+                target.along = along;
             }
         }
-        return best;
+        return target.result();
     }
 
     /**
-     * 선택 영역 계산. (회전은 무시한 근사)
+     * 선택 영역 계산. block / item / 고정 방향 text 는 회전과 크기를 반영한 실제 상자(exactVisual)로,
+     * 카메라를 따라 도는 빌보드 text 와 변환을 뒤집을 수 없는 경우만 회전을 무시한 근사로 판정한다.
      * - text_display: 엔티티 위치에서 위로 자라고(바닥이 위치), 글자 1픽셀 = 0.025 블록 × transformation.scale
      * - block_display: 엔티티 위치(모서리)에서 +x/+y/+z 방향으로 scale 만큼 자란다
+     * - item_display: 엔티티 위치를 중심으로 퍼진다
      */
     private Visual visualOf(Minecraft client, Display e, long now) {
         Visual cached = visualCache.get(e.getId());
         // 엔티티마다 만료 시각을 어긋나게 해서(지터) 한 틱에 전부 다시 계산하는 일을 막는다
-        if (cached != null && now - cached.time() < CACHE_TICKS + (e.getId() & 7)) return cached;
-        // 틱마다 새로 읽는 수를 제한한다. 넘으면 이전 값(없으면 null)을 쓰고 다음 틱에 이어서 한다
-        if (visualBudget <= 0) return cached;
-        visualBudget--;
+        if (cached != null && now - cached.time() < CACHE_TICKS + (e.getId() & 7)
+                && e.position().equals(cached.pos()) && cached.epoch() == GizmoEditor.editEpoch()) return cached;
+        // 틱마다 "갱신"하는 수만 제한한다. 넘으면 이전 값을 쓰고 다음 틱에 이어서 한다.
+        // 캐시가 아직 없는 엔티티는 항상 계산한다. (예산 때문에 선택 후보에서 빠지면 G 가 가끔 안 먹는다)
+        if (cached != null) {
+            if (visualBudget <= 0) return cached;
+            visualBudget--;
+        }
         if (visualCache.size() > 4096) visualCache.clear();
 
-        CompoundTag nbt = EntityNbt.save(e);
-        CompoundTag transformation = nbt.getCompoundOrEmpty("transformation");
-        ListTag scale = transformation.getListOrEmpty("scale");
-        ListTag translation = transformation.getListOrEmpty("translation");
-        double tx = component(translation, 0, 0f);
-        double ty = component(translation, 1, 0f);
-        double tz = component(translation, 2, 0f);
+        // NBT 를 만들지 않고 클라이언트 엔티티의 렌더 상태를 직접 읽는다. (get(1.0) = 보간이 끝난 현재 값)
+        Display.RenderState state = e.renderState();
+        if (state == null) return cached; // 아직 첫 틱 전이라 렌더 상태가 없다. 다음 틱에 다시 시도한다
+        Transformation tr = state.transformation().get(1.0f);
+        boolean fixed = state.billboardConstraints() == Display.BillboardConstraints.FIXED;
 
-        Visual visual;
+        Visual visual = null;
         if (e instanceof BlockDisplay) {
-            double sx = component(scale, 0, 1f);
-            double sy = component(scale, 1, 1f);
-            double sz = component(scale, 2, 1f);
-            // 음수 scale 도 부호 그대로 더하면 중심이 맞는다
-            Vec3 center = e.position().add(tx + sx / 2, ty + sy / 2, tz + sz / 2);
-            visual = new Visual(center,
-                    Math.max(Math.abs(sx), Math.abs(sz)) / 2 + MARGIN, Math.abs(sy) / 2 + MARGIN, now);
+            // 블록 모델: 로컬 (0,0,0)~(1,1,1)
+            visual = exactVisual(e, fixed, tr, now,
+                    new double[]{0, 0, 0}, new double[]{1, 1, 1}, new double[]{BLOCK_MARGIN, BLOCK_MARGIN, BLOCK_MARGIN});
         } else if (e instanceof ItemDisplay) {
-            // item_display: 아이템 모델이 엔티티 위치를 중심으로 scale 만큼 퍼진다
-            double sx = Math.abs(component(scale, 0, 1f));
-            double sy = Math.abs(component(scale, 1, 1f));
-            double sz = Math.abs(component(scale, 2, 1f));
-            Vec3 center = e.position().add(tx, ty, tz);
-            visual = new Visual(center, Math.max(sx, sz) / 2 + MARGIN, sy / 2 + MARGIN, now);
-        } else {
-            Tag textElement = nbt.get("text");
-            Component text = textElement == null
-                    ? Component.empty()
-                    : ComponentSerialization.CODEC.parse(NbtOps.INSTANCE, textElement).result().orElse(Component.empty());
-
-            List<FormattedCharSequence> lines = client.font.split(text, Math.max(1, nbt.getIntOr("line_width", 200)));
-            int widthPx = 0;
-            for (FormattedCharSequence line : lines) widthPx = Math.max(widthPx, client.font.width(line));
-            int heightPx = Math.max(1, lines.size()) * (client.font.lineHeight + 1);
-
-            double sx = Math.abs(component(scale, 0, 1f));
-            double sy = Math.abs(component(scale, 1, 1f));
-            double w = widthPx * 0.025 * sx;
-            double h = heightPx * 0.025 * sy;
-
-            Vec3 center = e.position().add(tx, ty, tz).add(0, h / 2, 0);
-            visual = new Visual(center, w / 2 + MARGIN, h / 2 + MARGIN, now);
+            // 아이템 모델: 엔티티 위치를 중심으로 한 로컬 -0.5 ~ 0.5
+            visual = exactVisual(e, fixed, tr, now,
+                    new double[]{-0.5, -0.5, -0.5}, new double[]{0.5, 0.5, 0.5},
+                    new double[]{ITEM_MARGIN, ITEM_MARGIN, ITEM_MARGIN});
+        } else if (fixed && e instanceof TextDisplay td) {
+            // 텍스트 판: x 는 가운데 정렬, y 는 바닥(0)에서 위로, 두께는 거의 0. (1픽셀 = 0.025 블록, 변환 크기는 행렬이 반영한다)
+            double[] px = textPixels(client, td);
+            double w = px[0] * 0.025;
+            double h = px[1] * 0.025;
+            visual = exactVisual(e, fixed, tr, now,
+                    new double[]{-w / 2, 0, 0}, new double[]{w / 2, h, 0},
+                    new double[]{MARGIN, MARGIN, TEXT_DEPTH_MARGIN});
         }
+
+        if (visual == null) {
+            // 대비책: 회전을 무시한 근사. (변환 행렬을 뒤집을 수 없을 때, 또는 카메라를 따라 도는 빌보드 텍스트)
+            double tx = tr.translation().x(), ty = tr.translation().y(), tz = tr.translation().z();
+            double sx = tr.scale().x(), sy = tr.scale().y(), sz = tr.scale().z();
+            if (e instanceof BlockDisplay) {
+                // 음수 scale 도 부호 그대로 더하면 중심이 맞는다
+                Vec3 center = e.position().add(tx + sx / 2, ty + sy / 2, tz + sz / 2);
+                visual = new Visual(center,
+                        Math.max(Math.abs(sx), Math.abs(sz)) / 2 + MARGIN, Math.abs(sy) / 2 + MARGIN, now);
+            } else if (e instanceof ItemDisplay) {
+                Vec3 center = e.position().add(tx, ty, tz);
+                visual = new Visual(center,
+                        Math.max(Math.abs(sx), Math.abs(sz)) / 2 + MARGIN, Math.abs(sy) / 2 + MARGIN, now);
+            } else if (e instanceof TextDisplay td) {
+                double[] px = textPixels(client, td);
+                double w = px[0] * 0.025 * Math.abs(sx);
+                double h = px[1] * 0.025 * Math.abs(sy);
+                Vec3 center = e.position().add(tx, ty, tz).add(0, h / 2, 0);
+                visual = new Visual(center, w / 2 + MARGIN, h / 2 + MARGIN, now);
+            } else {
+                return null;
+            }
+        }
+        visual = visual.at(e.position(), GizmoEditor.editEpoch());
         visualCache.put(e.getId(), visual);
         return visual;
     }
 
-    private static float component(ListTag list, int index, float fallback) {
-        return index < list.size() && list.get(index) instanceof NumericTag n ? n.floatValue() : fallback;
+    /** text_display 의 글자 영역 크기(픽셀): {가로, 세로}. 줄 바꿈은 line_width 로 계산한다. */
+    private static double[] textPixels(Minecraft client, TextDisplay td) {
+        List<FormattedCharSequence> lines = client.font.split(td.getText(), Math.max(1, td.getLineWidth()));
+        int widthPx = 0;
+        for (FormattedCharSequence line : lines) widthPx = Math.max(widthPx, client.font.width(line));
+        int heightPx = Math.max(1, lines.size()) * (client.font.lineHeight + 1);
+        return new double[]{widthPx, heightPx};
+    }
+
+    /**
+     * 디스플레이가 실제로 그려지는 모습의 상자. (block / item / 고정 방향 text 공용)
+     * 모델은 로컬 상자 [lo, hi] 이고, 화면에는 엔티티 방향 · translation · left_rotation · scale · right_rotation
+     * 순서로 변환되어 나온다. (GizmoEditor 의 변환 순서와 같다) 이 변환의 역행렬을 들고 있다가,
+     * 시선을 로컬 공간으로 옮겨 상자와 만나는지 본다. 회전과 비균등 크기가 그대로 반영된다.
+     * worldMargin 은 축마다 월드 블록 단위의 여유다. 변환을 뒤집을 수 없으면(크기 0) null.
+     * 빌보드(fixed 가 아닌 것)는 카메라 방향을 따라가므로 엔티티 방향은 쓰지 않는다. (근사)
+     */
+    private static Visual exactVisual(Display e, boolean fixed, Transformation tr, long now,
+                                      double[] lo, double[] hi, double[] worldMargin) {
+        Quaterniond orientation = new Quaterniond();
+        if (fixed) {
+            orientation.rotationYXZ(-Math.toRadians(e.getYRot()), Math.toRadians(e.getXRot()), 0.0);
+        }
+
+        Vec3 p = e.position();
+        Matrix4d model = new Matrix4d().translation(p.x, p.y, p.z)
+                .rotate(orientation)
+                .translate(tr.translation().x(), tr.translation().y(), tr.translation().z())
+                .rotate(quat(tr.leftRotation()))
+                .scale(tr.scale().x(), tr.scale().y(), tr.scale().z())
+                .rotate(quat(tr.rightRotation()));
+        if (Math.abs(model.determinant()) < 1e-12) return null;
+
+        // 월드에서 본 로컬 축 하나의 길이. 로컬 여유 = 월드 여유 / 축 길이
+        double[] margin = {
+                worldMargin[0] / Math.max(1e-6, Math.sqrt(model.m00() * model.m00() + model.m01() * model.m01() + model.m02() * model.m02())),
+                worldMargin[1] / Math.max(1e-6, Math.sqrt(model.m10() * model.m10() + model.m11() * model.m11() + model.m12() * model.m12())),
+                worldMargin[2] / Math.max(1e-6, Math.sqrt(model.m20() * model.m20() + model.m21() * model.m21() + model.m22() * model.m22()))
+        };
+        Vector3d c = model.transformPosition(new Vector3d((lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, (lo[2] + hi[2]) / 2));
+        return new Visual(new Vec3(c.x, c.y, c.z), 0, 0, now, null, model.invert(new Matrix4d()), margin, lo, hi, 0);
+    }
+
+    private static Quaterniond quat(Quaternionfc q) {
+        Quaterniond d = new Quaterniond(q.x(), q.y(), q.z(), q.w());
+        if (d.lengthSquared() < 1e-8) return d.identity();
+        return d.normalize();
+    }
+
+    /** 시선이 디스플레이의 실제 상자와 처음 만나는 거리. 만나지 않으면 -1. (눈이 상자 안이면 0) */
+    private static double rayHit(Visual v, Vec3 eye, Vec3 dir) {
+        Vector3d o = v.worldToLocal().transformPosition(new Vector3d(eye.x, eye.y, eye.z));
+        Vector3d d = v.worldToLocal().transformDirection(new Vector3d(dir.x, dir.y, dir.z));
+        double[] oo = {o.x, o.y, o.z};
+        double[] dd = {d.x, d.y, d.z};
+        double near = Double.NEGATIVE_INFINITY;
+        double far = Double.POSITIVE_INFINITY;
+        for (int i = 0; i < 3; i++) {
+            double lo = v.localLo()[i] - v.localMargin()[i];
+            double hi = v.localHi()[i] + v.localMargin()[i];
+            if (Math.abs(dd[i]) < 1e-12) {
+                if (oo[i] < lo || oo[i] > hi) return -1;
+                continue;
+            }
+            double t1 = (lo - oo[i]) / dd[i];
+            double t2 = (hi - oo[i]) / dd[i];
+            near = Math.max(near, Math.min(t1, t2));
+            far = Math.min(far, Math.max(t1, t2));
+        }
+        // 로컬 공간 시선 방향은 단위 길이가 아니지만, 선형 변환이라 t 는 월드 거리와 같다
+        if (near > far || far < 0) return -1;
+        return Math.max(near, 0.0);
     }
 }

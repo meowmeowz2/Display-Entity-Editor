@@ -158,6 +158,9 @@ public final class Draft {
         ListTag tags = nbt.getListOrEmpty("Tags");
         for (int i = 0; i < tags.size(); i++) tagRows.add(tags.getStringOr(i, ""));
         sectionOpen[SECTION_TAGS] = !tagRows.isEmpty(); // 태그가 이미 있으면 펼쳐서 보여 준다
+        // 보간 시간이 이미 설정돼 있으면 애니메이션 섹션도 펼쳐서 보여 준다
+        sectionOpen[SECTION_ANIMATION] = nbt.getIntOr("interpolation_duration", 0) > 0
+                || nbt.getIntOr("teleport_duration", 0) > 0;
     }
 
     /** 새 text_display 를 만들기 위한 초안. (x, y, z) 가 처음 위치가 된다. */
@@ -360,12 +363,13 @@ public final class Draft {
 
     // ---- 화면 상태 (접기/펼치기, 스크롤). 화면이 다시 만들어져도 유지하려고 여기에 둔다 ----
 
-    /** 섹션 접힘 상태 기본값: [스타일 펼침, 크기 접힘, 위치·방향 펼침, 태그 접힘] */
-    private final boolean[] sectionOpen = {true, false, true, false};
+    /** 섹션 접힘 상태 기본값: [스타일 펼침, 크기 접힘, 위치·방향 펼침, 태그 접힘, 애니메이션 접힘] */
+    private final boolean[] sectionOpen = {true, false, true, false, false};
     private double scroll;
 
     /** 섹션 번호 (DisplayEditScreen 과 맞춰야 한다) */
     public static final int SECTION_TAGS = 3;
+    public static final int SECTION_ANIMATION = 4;
 
     // ---- 태그 (Tags) ----
     // 입력칸 한 줄 = 한 항목. 비어 있는 줄도 화면을 다시 만들 때 유지해야 해서 따로 들고 있고,

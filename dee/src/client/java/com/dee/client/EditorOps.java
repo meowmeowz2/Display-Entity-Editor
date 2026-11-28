@@ -282,6 +282,46 @@ final class EditorOps {
     }
 
     // ------------------------------------------------------------------
+    // 템플릿 (내보내기 / 가져오기)
+    // ------------------------------------------------------------------
+
+    /** 선택한 것을 이름 붙여 템플릿 파일로 저장한다. 같은 이름이 있으면 덮어쓴다. 저장했으면 true. */
+    static boolean saveTemplate(Minecraft client, String name) {
+        List<Display> selection = GizmoEditor.selection();
+        Vec3 center = GizmoEditor.selectionPivot();
+        if (selection.isEmpty() || center == null) {
+            say(client, "dee.chat.no_selection");
+            return false;
+        }
+        Captured cap = capture(selection);
+        boolean ok = TemplateStore.save(name, cap.snaps(), cap.groups(), center);
+        if (ok) say(client, "dee.chat.template_saved", name, selection.size());
+        else say(client, "dee.chat.template_failed", name);
+        return ok;
+    }
+
+    /** Ctrl+S: 바로 저장하지 않고 이름을 적는 창을 연다. 선택한 것이 없으면 창 없이 안내만 한다. */
+    static void promptSaveTemplate(Minecraft client) {
+        if (GizmoEditor.selection().isEmpty()) {
+            say(client, "dee.chat.no_selection");
+            return;
+        }
+        client.gui.setScreen(new TemplateNameScreen());
+    }
+
+    /** 템플릿을 십자선이 가리키는 곳(붙여넣기와 같은 규칙)에 만든다. 되돌리기 가능. */
+    static void placeTemplate(Minecraft client, String name) {
+        var loaded = TemplateStore.load(name);
+        if (loaded.isEmpty()) {
+            say(client, "dee.chat.template_missing", name);
+            return;
+        }
+        TemplateStore.Loaded t = loaded.get();
+        place(client, t.snaps(), t.groups(), t.center(), cursorTarget(client),
+                Component.translatable("dee.history.import"));
+    }
+
+    // ------------------------------------------------------------------
     // 그룹
     // ------------------------------------------------------------------
 

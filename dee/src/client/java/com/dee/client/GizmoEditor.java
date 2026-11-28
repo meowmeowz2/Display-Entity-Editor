@@ -1,5 +1,6 @@
 package com.dee.client;
 
+import com.dee.EntityNbt;
 import com.mojang.blaze3d.platform.InputConstants;
 import com.mojang.math.Transformation;
 import net.minecraft.client.KeyMapping;
@@ -23,7 +24,6 @@ import org.joml.Matrix4f;
 import org.joml.Quaternionf;
 import org.joml.Vector3f;
 
-import java.lang.reflect.Method;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -74,6 +74,9 @@ final class GizmoEditor {
     private static final int COLOR_HOT = 0xFFFFE066;
     private static final int COLOR_WHITE = 0xFFFFFFFF;
     private static final int COLOR_GROUP = 0xFF55FFFF;
+    /** 윤곽선을 그릴 선택 멤버 수의 상한 / 한 프레임에 모서리를 새로 계산하는 수의 상한 */
+    private static final int OUTLINE_MAX = 48;
+    private static final int OUTLINE_BUDGET = 6;
 
     private static boolean active;
     private static Mode mode = Mode.MOVE;
@@ -94,55 +97,39 @@ final class GizmoEditor {
     private static List<EntitySnapshot> dragBefore;
     /** 서버로 보낼 명령 대기열. 여러 엔티티를 한꺼번에 놓을 때 명령을 틱마다 나눠 보낸다. */
     private static final Deque<String> outbox = new ArrayDeque<>();
-    private static final int OUTBOX_PER_TICK = 6;
     /** true 면 드래그 중 회전/크기(transformation)도 클라이언트 엔티티에 실시간으로 반영한다. 문제가 생기면 false 로 */
     private static final boolean LIVE_TRANSFORM_PREVIEW = true;
     /** 스냅 간격 (일반 / 세밀). 이동은 칸, 회전은 도, 크기는 배율. */
-    private static final double SNAP_MOVE = 0.5, SNAP_MOVE_FINE = 0.1;
-    private static final double SNAP_ROT = 15.0, SNAP_ROT_FINE = 5.0;
-    private static final double SNAP_SCALE = 0.25, SNAP_SCALE_FINE = 0.05;
     /** 이번 틱에 다중 선택 키(Ctrl) / Shift 가 눌려 있는지. 드래그 중 스냅 여부를 정한다. */
     private static boolean snapOn;
     private static boolean snapFine;
     /**
      * 드래그 중 숫자 입력에 쓰는 물리 키. 인덱스 규칙은 typeChar() 와 같다:
      * 0-9, '.', '-', Backspace, Enter, 키패드 0-9, 키패드 '.', '-', Enter.
-     * 키 코드는 버전마다 달라질 수 있어서 숫자를 직접 쓰지 않고 InputConstants 의 상수를 이름으로 찾는다. (없으면 -1 = 사용 안 함)
      */
     private static final int[] TYPE_KEYS = buildTypeKeys();
     private static final boolean[] typedHeld = new boolean[TYPE_KEYS.length];
 
-    private static int keyConst(String... names) {
-        for (String n : names) {
-            try {
-                return InputConstants.class.getField(n).getInt(null);
-            } catch (ReflectiveOperationException | RuntimeException ignored) {
-                // 다음 이름을 본다
-            }
-        }
-        return -1;
-    }
+    /** SDL 스캔코드. InputConstants 에는 키패드 '.' / '-' 상수가 없어서 값을 직접 쓴다. (KEY_NUMPADENTER = 88 과 같은 체계) */
+    private static final int KEY_NUMPAD_MINUS = 86;
+    private static final int KEY_NUMPAD_PERIOD = 99;
 
     private static int[] buildTypeKeys() {
-        int[] k = new int[30];
-        for (int i = 0; i < 10; i++) k[i] = keyConst("KEY_" + i);
-        k[10] = keyConst("KEY_PERIOD");
-        k[11] = keyConst("KEY_MINUS");
-        k[12] = keyConst("KEY_BACKSPACE");
-        k[13] = keyConst("KEY_RETURN", "KEY_ENTER");
-        for (int i = 0; i < 10; i++) k[14 + i] = keyConst("KEY_NUMPAD" + i, "KEY_KP_" + i);
-        k[24] = keyConst("KEY_NUMPADDECIMAL", "KEY_KP_DECIMAL", "KEY_DECIMAL");
-        k[25] = keyConst("KEY_NUMPADSUBTRACT", "KEY_KP_SUBTRACT", "KEY_SUBTRACT");
-        k[26] = keyConst("KEY_NUMPADENTER", "KEY_KP_ENTER");
-        k[27] = keyConst("KEY_LEFT");
-        k[28] = keyConst("KEY_RIGHT");
-        k[29] = keyConst("KEY_TAB");
-        return k;
+        return new int[]{
+                InputConstants.KEY_0, InputConstants.KEY_1, InputConstants.KEY_2, InputConstants.KEY_3, InputConstants.KEY_4,
+                InputConstants.KEY_5, InputConstants.KEY_6, InputConstants.KEY_7, InputConstants.KEY_8, InputConstants.KEY_9,
+                InputConstants.KEY_PERIOD, InputConstants.KEY_MINUS, InputConstants.KEY_BACKSPACE, InputConstants.KEY_RETURN,
+                InputConstants.KEY_NUMPAD0, InputConstants.KEY_NUMPAD1, InputConstants.KEY_NUMPAD2, InputConstants.KEY_NUMPAD3,
+                InputConstants.KEY_NUMPAD4, InputConstants.KEY_NUMPAD5, InputConstants.KEY_NUMPAD6, InputConstants.KEY_NUMPAD7,
+                InputConstants.KEY_NUMPAD8, InputConstants.KEY_NUMPAD9,
+                KEY_NUMPAD_PERIOD, KEY_NUMPAD_MINUS, InputConstants.KEY_NUMPADENTER,
+                InputConstants.KEY_LEFT, InputConstants.KEY_RIGHT, InputConstants.KEY_TAB
+        };
     }
 
     /** i 번째 입력 키가 지금 눌려 있는지. 상수를 못 찾은 키는 항상 false. */
     private static boolean typeDown(Minecraft client, int i) {
-        return TYPE_KEYS[i] >= 0 && EditorShortcuts.isDown(client, TYPE_KEYS[i]);
+        return EditorShortcuts.isDown(client, TYPE_KEYS[i]);
     }
     /** 드래그 중 클라이언트 엔티티에 마지막으로 반영한 포즈. null 이면 드래그 중이 아니다. */
     private static Pose previewed;
@@ -170,6 +157,21 @@ final class GizmoEditor {
         return selected;
     }
 
+    /**
+     * 편집이 일어날 때마다(명령을 보내거나, 미리보기를 적용하거나, 편집 동작이 끝날 때) 올라가는 번호.
+     * DisplayEditClient 가 선택 영역 캐시를 이 번호가 바뀌면 버린다. (그래서 캐시를 길게 둘 수 있다)
+     */
+    private static int editEpoch;
+
+    static int editEpoch() {
+        return editEpoch;
+    }
+
+    /** 기즈모를 드래그하는 중인지. */
+    static boolean isDragging() {
+        return drag != null;
+    }
+
     /** 이미 있는 디스플레이로 에디터 모드를 시작한다. (그룹에 속해 있으면 그룹 전체가 선택된다) */
     static void begin(Display target) {
         active = true;
@@ -178,6 +180,18 @@ final class GizmoEditor {
         selIds.clear();
         members.clear();
         selectOnly(target);
+    }
+
+    /** 선택 없이 에디터 모드만 시작한다. (바라보는 디스플레이가 없을 때 첫 G) 이후 G 를 한 번 더 누르면 새로 만들기 UI 가 열린다. */
+    static void beginEmpty() {
+        active = true;
+        drag = null;
+        missingTicks = 0;
+        selIds.clear();
+        members.clear();
+        selected = null;
+        selectedId = null;
+        pose = null;
     }
 
     /** 방금 summon 한 엔티티(UUID 만 알고 있음)로 시작한다. 클라이언트에 나타날 때까지 기다린다. */
@@ -230,7 +244,9 @@ final class GizmoEditor {
     private static Set<UUID> unitOf(UUID id) {
         Set<UUID> unit = new LinkedHashSet<>();
         DisplayGroups.Group g = DisplayGroups.groupOf(id);
-        if (g != null) unit.addAll(g.members);
+        if (g != null) {
+            unit.addAll(g.members);
+        }
         unit.add(id);
         return unit;
     }
@@ -322,12 +338,14 @@ final class GizmoEditor {
 
     /** 서버로 보낼 명령을 대기열에 넣는다. (순서가 지켜진다) */
     static void send(String command) {
+        editEpoch++;
         outbox.add(command);
     }
 
     /** 편집 동작 직후: 서버가 바꾼 값이 클라이언트에 반영될 때까지 기즈모가 값을 다시 읽지 않게 잠시 둔다. */
     static void afterOp() {
-        holdRefresh = Math.max(holdRefresh, 10 + outbox.size() / OUTBOX_PER_TICK);
+        editEpoch++;
+        holdRefresh = Math.max(holdRefresh, 10 + outbox.size() / DeeSettings.outboxPerTick);
         syncTick = 0;
     }
 
@@ -405,9 +423,18 @@ final class GizmoEditor {
             outbox.clear();
             return;
         }
-        for (int i = 0; i < OUTBOX_PER_TICK && !outbox.isEmpty(); i++) {
+        DisplayEditClient.warnIfNoCommandPermission(client);
+        for (int i = 0; i < DeeSettings.outboxPerTick && !outbox.isEmpty(); i++) {
             handler.sendCommand(outbox.poll());
         }
+    }
+
+    /**
+     * 선택을 다시 읽는 간격(틱). 다중 선택은 멤버마다 NBT 를 저장해야 해서 많을수록 드물게 읽는다. (4틱 ~ 최대 20틱)
+     * 편집 직후에는 afterOp 가 따로 처리하므로 값이 늦게 반영되는 일은 없다.
+     */
+    private static int syncInterval() {
+        return members.size() < 2 ? 4 : Math.min(20, 4 + members.size() / 4);
     }
 
     /** 엔티티의 현재 상태를 다시 읽는다. (UI 에서 적용한 값, 서버가 보정한 값을 반영) */
@@ -485,6 +512,9 @@ final class GizmoEditor {
         while (client.options.keyAttack.consumeClick()) attackPressed = true;
         while (client.options.keyUse.consumeClick()) usePressed = true;
         while (client.options.keyPickItem.consumeClick()) { /* 가운데 클릭 무시 */ }
+        // 친구 창(기본 O)은 에디터 모드에서 열지 않는다. Ctrl+O(템플릿 라이브러리)와 같은 키라서 함께 열리던 문제.
+        // START_CLIENT_TICK 은 바닐라 입력 처리보다 먼저라서 여기서 눌림을 소비하면 바닐라가 열지 못한다.
+        while (client.options.keySocialInteractions.consumeClick()) { /* 눌림 소비 */ }
         if (DisplayEditClient.MULTI_SELECT != null) {
             while (DisplayEditClient.MULTI_SELECT.consumeClick()) { /* 눌림 횟수만 비운다. 상태는 isDown 으로 본다 */ }
         }
@@ -538,7 +568,7 @@ final class GizmoEditor {
 
         if (holdRefresh > 0) {
             holdRefresh--;
-        } else if (++syncTick >= 4) {
+        } else if (++syncTick >= syncInterval()) {
             syncTick = 0;
             refresh();
         }
@@ -1114,9 +1144,9 @@ final class GizmoEditor {
 
     private static double snapStep(Mode m) {
         return switch (m) {
-            case MOVE -> snapFine ? SNAP_MOVE_FINE : SNAP_MOVE;
-            case ROTATE -> snapFine ? SNAP_ROT_FINE : SNAP_ROT;
-            case SCALE -> snapFine ? SNAP_SCALE_FINE : SNAP_SCALE;
+            case MOVE -> snapFine ? DeeSettings.snapMoveFine : DeeSettings.snapMove;
+            case ROTATE -> snapFine ? DeeSettings.snapRotFine : DeeSettings.snapRot;
+            case SCALE -> snapFine ? DeeSettings.snapScaleFine : DeeSettings.snapScale;
         };
     }
 
@@ -1242,7 +1272,7 @@ final class GizmoEditor {
             memberStart = null;
             memberPreviewed = null;
             rebuildFrame();   // 기즈모를 새 중심으로 다시 놓는다 (회전/크기 값은 항등으로 초기화)
-            holdRefresh = 10 + outbox.size() / OUTBOX_PER_TICK;
+            holdRefresh = 10 + outbox.size() / DeeSettings.outboxPerTick;
             return;
         }
 
@@ -1251,7 +1281,7 @@ final class GizmoEditor {
         if (!commands.isEmpty() && before != null && before.size() == 1) {
             EditorOps.recordTransform(label, before, List.of(before.get(0).with(pose.pos, transformationTag(pose))));
         }
-        holdRefresh = 10 + outbox.size() / OUTBOX_PER_TICK;
+        holdRefresh = 10 + outbox.size() / DeeSettings.outboxPerTick;
     }
 
     private static boolean sameTransform(Pose a, Pose b) {
@@ -1259,41 +1289,16 @@ final class GizmoEditor {
                 && a.left.equals(b.left) && a.right.equals(b.right);
     }
 
-    /** Display 의 private setTransformation(Transformation). 못 찾으면 null 이고 실시간 미리보기는 꺼진다. */
-    private static Method setTransformation;
-    private static boolean transformationLookedUp;
-
     /**
      * (text_display 전용) transformation 만 클라이언트 엔티티의 동기화 데이터에 직접 넣는다. (NBT 를 save/load 하지 않는다)
      * NBT 를 통째로 다시 load 하면 text 값이 비어 버리기 때문이다.
-     * 메서드 이름 대신 "파라미터가 Transformation 하나인 Display 의 메서드"로 찾는다.
+     * Display.setTransformation 은 Fabric 의 transitive access widener 로 접근할 수 있다. (26.3 기준 확인)
      */
     private static boolean applyTransformation(Display e, Pose p) {
-        if (!transformationLookedUp) {
-            transformationLookedUp = true;
-            for (Method m : Display.class.getDeclaredMethods()) {
-                Class<?>[] params = m.getParameterTypes();
-                if (params.length == 1 && params[0] == Transformation.class && m.getReturnType() == void.class) {
-                    try {
-                        m.setAccessible(true);
-                        setTransformation = m;
-                    } catch (RuntimeException ignored) {
-                        // 접근할 수 없으면 미리보기 없이 동작한다
-                    }
-                    break;
-                }
-            }
-        }
-        if (setTransformation == null) return false;
-        try {
-            setTransformation.invoke(e, new Transformation(
-                    new Vector3f(p.translation), new Quaternionf(p.left),
-                    new Vector3f(p.scale), new Quaternionf(p.right)));
-            return true;
-        } catch (ReflectiveOperationException | RuntimeException ex) {
-            setTransformation = null; // 한 번 실패하면 더는 시도하지 않는다
-            return false;
-        }
+        e.setTransformation(new Transformation(
+                new Vector3f(p.translation), new Quaternionf(p.left),
+                new Vector3f(p.scale), new Quaternionf(p.right)));
+        return true;
     }
 
     /**
@@ -1328,6 +1333,7 @@ final class GizmoEditor {
     }
 
     private static void applyPreview(Pose p) {
+        editEpoch++;
         if (selected == null) return;
         if (isMulti()) {
             previewMulti(p);
@@ -1418,6 +1424,16 @@ final class GizmoEditor {
 
         if (pose != null) drawGizmo(g, v);
 
+        // 윤곽선: 선택한 것(흰색). 드래그 중에는 하나일 때만 매 프레임 새로 읽어서 따라가게 하고, 여럿이면 그리지 않는다.
+        cornersBudget = OUTLINE_BUDGET;
+        if (drag == null) {
+            if (members.size() <= OUTLINE_MAX) {
+                for (Display m : members) drawOutline(client, g, v, m, COLOR_WHITE, false);
+            }
+        } else if (!isMulti() && selected != null) {
+            drawOutline(client, g, v, selected, COLOR_WHITE, true);
+        }
+
         // 다중 선택: 선택된 멤버마다 작은 사각형 표시
         if (isMulti()) {
             for (Display m : members) {
@@ -1430,6 +1446,7 @@ final class GizmoEditor {
         if (drag == null && hoverPart == null && hoverEntity != null && hoverEntity != selected) {
             double[] s = v.project(hoverEntity.position());
             if (s != null) box(g, (int) s[0], (int) s[1], 5, COLOR_HOT);
+            drawOutline(client, g, v, hoverEntity, COLOR_HOT, false);
             g.centeredText(client.font, Component.translatable("dee.gizmo.hover", keyName("key.attack"), keyName("key.dee.open_editor"), keyName("key.use")), v.w / 2, v.h / 2 + 14, 0xFFFFE066);
         }
 
@@ -1453,7 +1470,8 @@ final class GizmoEditor {
                     keyName("key.dee.open_editor")), v.w / 2, 42, 0xFFA0A0A0);
             g.centeredText(client.font, Component.translatable("dee.gizmo.help3"), v.w / 2, 54, 0xFFA0A0A0);
             g.centeredText(client.font, Component.translatable("dee.gizmo.help4"), v.w / 2, 66, 0xFFA0A0A0);
-            infoY = 78;
+            g.centeredText(client.font, Component.translatable("dee.gizmo.help5"), v.w / 2, 78, 0xFFA0A0A0);
+            infoY = 90;
         }
         if (isMulti()) {
             DisplayGroups.Group group = selectionGroup();
@@ -1713,14 +1731,10 @@ final class GizmoEditor {
     }
 
     /**
-     * 멤버 하나의 화면에 보이는 범위(대략)를 월드 좌표 상자로 BOUNDS 에 합친다.
-     * 로컬 범위: 블록은 0~1 정육면체, 아이템은 중심 기준 1x1 의 얇은 판, 텍스트는 글자 폭/줄 수로 추정한 상자.
-     * 거기에 translation/회전/크기 변환을 적용한다. (빌보드는 반영하지 않는다)
+     * 디스플레이의 로컬 상자 {x0, x1, y0, y1, z0, z1}.
+     * 블록은 0~1 정육면체, 아이템은 중심 기준 1x1 의 얇은 판, 텍스트는 글자 폭/줄 수로 추정한 상자.
      */
-    private static void addMemberBounds(Minecraft client, Display e, double[] out) {
-        CompoundTag nbt = EntityNbt.save(e);
-        Pose p = readPose(nbt);
-
+    private static float[] localBox(Minecraft client, Display e, CompoundTag nbt) {
         float lx0, lx1, ly0, ly1, lz0, lz1;
         if (e instanceof Display.BlockDisplay) {
             lx0 = ly0 = lz0 = 0f;
@@ -1757,25 +1771,83 @@ final class GizmoEditor {
             lz0 = -0.01f;
             lz1 = 0.01f;
         }
+        return new float[]{lx0, lx1, ly0, ly1, lz0, lz1};
+    }
 
-        // 월드 변환: 엔티티 방향 · translation · left · scale · right  (엔티티 위치에서 시작)
+    /**
+     * 디스플레이가 화면에 보이는 범위(대략)의 월드 좌표 모서리 8개.
+     * 인덱스의 비트 4 = x, 2 = y, 1 = z 가 최대쪽(1)인지. (i 와 i|bit 를 이으면 변이 된다)
+     * 로컬 상자에 엔티티 방향 · translation · left · scale · right 변환을 적용한다. (빌보드는 반영하지 않는다)
+     */
+    private static Vec3[] worldCorners(Minecraft client, Display e) {
+        CompoundTag nbt = EntityNbt.save(e);
+        Pose p = readPose(nbt);
+        float[] b = localBox(client, e, nbt);
+
         Matrix4f m = new Matrix4f().rotation(p.orientation()).translate(p.translation)
                 .rotate(p.left).scale(p.scale).rotate(p.right);
-        float[] xs = {lx0, lx1};
-        float[] ys = {ly0, ly1};
-        float[] zs = {lz0, lz1};
-        for (float x : xs) {
-            for (float y : ys) {
-                for (float z : zs) {
-                    Vector3f w = m.transformPosition(new Vector3f(x, y, z));
-                    double wx = p.pos.x + w.x, wy = p.pos.y + w.y, wz = p.pos.z + w.z;
-                    out[0] = Math.min(out[0], wx);
-                    out[1] = Math.min(out[1], wy);
-                    out[2] = Math.min(out[2], wz);
-                    out[3] = Math.max(out[3], wx);
-                    out[4] = Math.max(out[4], wy);
-                    out[5] = Math.max(out[5], wz);
-                }
+        Vec3[] out = new Vec3[8];
+        for (int i = 0; i < 8; i++) {
+            float x = b[(i & 4) != 0 ? 1 : 0];
+            float y = b[(i & 2) != 0 ? 3 : 2];
+            float z = b[(i & 1) != 0 ? 5 : 4];
+            Vector3f w = m.transformPosition(new Vector3f(x, y, z));
+            out[i] = new Vec3(p.pos.x + w.x, p.pos.y + w.y, p.pos.z + w.z);
+        }
+        return out;
+    }
+
+    /** 멤버 하나의 화면에 보이는 범위를 월드 좌표 상자로 BOUNDS 에 합친다. */
+    private static void addMemberBounds(Minecraft client, Display e, double[] out) {
+        for (Vec3 w : worldCorners(client, e)) {
+            out[0] = Math.min(out[0], w.x);
+            out[1] = Math.min(out[1], w.y);
+            out[2] = Math.min(out[2], w.z);
+            out[3] = Math.max(out[3], w.x);
+            out[4] = Math.max(out[4], w.y);
+            out[5] = Math.max(out[5], w.z);
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // 윤곽선 (선택한 것 / 바라보는 것 / 잠긴 것)
+    // ------------------------------------------------------------------
+
+    /** 윤곽선 모서리 캐시. 엔티티마다 만료 시각을 어긋나게 하고, 한 프레임에 새로 계산하는 수를 제한한다. */
+    private static final Map<UUID, Vec3[]> CORNERS = new HashMap<>();
+    private static final Map<UUID, Long> CORNERS_TIME = new HashMap<>();
+    private static final long CORNERS_TTL_MS = 150;
+    private static int cornersBudget;
+
+    private static Vec3[] cornersOf(Minecraft client, Display e) {
+        UUID id = e.getUUID();
+        long now = System.currentTimeMillis();
+        Vec3[] c = CORNERS.get(id);
+        Long t = CORNERS_TIME.get(id);
+        long ttl = CORNERS_TTL_MS + (e.getId() & 15) * 20L;
+        boolean stale = c == null || t == null || now - t > ttl;
+        // 처음 보는 것은 항상 계산하고, 갱신만 예산으로 제한한다. (안 그러면 윤곽선이 깜빡이며 빠진다)
+        if (stale && (c == null || cornersBudget > 0)) {
+            if (c != null) cornersBudget--;
+            if (CORNERS.size() > 1024) {
+                CORNERS.clear();
+                CORNERS_TIME.clear();
+            }
+            c = worldCorners(client, e);
+            CORNERS.put(id, c);
+            CORNERS_TIME.put(id, now);
+        }
+        return c;
+    }
+
+    /** 디스플레이의 윤곽선(상자 12변). fresh 면 캐시를 쓰지 않고 이번 프레임의 값을 읽는다. (드래그 중 따라가게) */
+    private static void drawOutline(Minecraft client, GuiGraphicsExtractor g, View v, Display e, int color, boolean fresh) {
+        if (e.isRemoved()) return;
+        Vec3[] c = fresh ? worldCorners(client, e) : cornersOf(client, e);
+        if (c == null) return;
+        for (int i = 0; i < 8; i++) {
+            for (int bit = 1; bit <= 4; bit <<= 1) {
+                if ((i & bit) == 0) worldLine(g, v, c[i], c[i | bit], color, 1);
             }
         }
     }

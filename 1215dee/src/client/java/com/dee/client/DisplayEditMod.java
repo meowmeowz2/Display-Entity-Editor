@@ -32,7 +32,7 @@ public class DisplayEditMod implements ModInitializer {
             "block_state",
             // item_display 전용
             "item", "item_display",
-            // 공통 DisplayEntity
+            // 공통 Display
             "Tags", "transformation", "billboard", "brightness", "view_range",
             "shadow_radius", "shadow_strength", "glow_color_override",
             "width", "height",
@@ -90,7 +90,7 @@ public class DisplayEditMod implements ModInitializer {
     private static Entity resolve(ServerPlayerEntity player, int entityId) {
         if (!player.isCreative()) return reject(player, "크리에이티브 모드가 아닙니다");
         // 서버용으로 쓸 때는 OP 권한 검사를 추가하세요. (1.21.5 는 player.hasPermissionLevel(2) 로 검사)
-        Entity entity = player.getWorld().getEntityById(entityId);
+        Entity entity = player.getServerWorld().getEntityById(entityId);
         if (entity == null) return reject(player, "엔티티를 찾지 못했습니다 (id " + entityId + ")");
         if (!(entity instanceof DisplayEntity.TextDisplayEntity || entity instanceof DisplayEntity.BlockDisplayEntity
                 || entity instanceof DisplayEntity.ItemDisplayEntity))
