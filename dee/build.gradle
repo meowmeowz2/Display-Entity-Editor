@@ -46,6 +46,20 @@ dependencies {
 
 	// ModMenu API (코드에서는 사용하지 않음. 필요 없으면 이 줄을 지워도 됩니다.)
 	implementation "com.terraformersmc:modmenu:${project.modmenu_version}"
+
+	// 단위 테스트 (src/test/java). 마인크래프트 없이 돌아가는 순수 계산(TransformMath, TemplateNames)만 검증한다.
+	// JOML 은 테스트 쪽에도 따로 명시한다. (게임 클래스패스에 기대지 않기 위해)
+	testImplementation platform("org.junit:junit-bom:5.11.4")
+	testImplementation "org.junit.jupiter:junit-jupiter"
+	testRuntimeOnly "org.junit.platform:junit-platform-launcher"
+	testImplementation "org.joml:joml:1.10.8"
+
+	// splitEnvironmentSourceSets() 를 쓰면 test 소스셋이 main 클래스를 못 보는 경우가 있어서 직접 연결한다.
+	testImplementation sourceSets.main.output
+}
+
+test {
+	useJUnitPlatform()
 }
 
 processResources {

@@ -6,6 +6,8 @@ import net.minecraft.world.entity.Display;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
+import org.joml.Quaternionf;
+import org.joml.Vector3f;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -236,7 +238,7 @@ final class EditorOps {
                 Component.translatable("dee.history.duplicate"));
     }
 
-    private static Vec3 cursorTarget(Minecraft client) {
+    static Vec3 cursorTarget(Minecraft client) {
         HitResult hit = client.hitResult;
         if (hit != null && hit.getType() == HitResult.Type.BLOCK) return hit.getLocation();
         Player player = client.player;
@@ -247,12 +249,19 @@ final class EditorOps {
                               Vec3 center, Vec3 target, Component label) {
         Vec3 delta = target.subtract(center);
         List<EntitySnapshot> created = new ArrayList<>();
-        List<UUID> ids = new ArrayList<>();
         for (EntitySnapshot s : source) {
-            EntitySnapshot c = s.copyAs(UUID.randomUUID(), s.pos.add(delta));
-            created.add(c);
-            ids.add(c.id);
+            created.add(s.copyAs(UUID.randomUUID(), s.pos.add(delta)));
         }
+        createAll(client, created, groups, label);
+    }
+
+    /**
+     * 이미 위치까지 정해진 새 엔티티들을 만든다. groups 는 created 안의 번호 묶음이고, 같은 묶음은 새 그룹이 된다.
+     * 선택을 새로 만든 것으로 바꾸고 되돌리기에 기록한다.
+     */
+    private static void createAll(Minecraft client, List<EntitySnapshot> created, List<List<Integer>> groups, Component label) {
+        List<UUID> ids = new ArrayList<>();
+        for (EntitySnapshot c : created) ids.add(c.id);
         // 복사한 것이 그룹이었다면 붙여넣은 것도 (새) 그룹으로 묶는다
         List<DisplayGroups.GroupData> groupData = new ArrayList<>();
         for (List<Integer> idx : groups) {
@@ -279,6 +288,68 @@ final class EditorOps {
                     GizmoEditor.afterOp();
                 });
         say(client, "dee.chat.pasted", created.size());
+    }
+
+    // ------------------------------------------------------------------
+    // 복제 도구 (배열 / 원형 / 대칭)
+    // ------------------------------------------------------------------
+
+    enum ArrayKind { LINEAR, CIRCULAR, MIRROR }
+
+    /** 한 번에 만들 수 있는 엔티티 수의 상한. (명령이 너무 많이 쌓이는 것을 막는다) */
+    static final int ARRAY_MAX_ENTITIES = 512;
+
+    /**
+     * 선택한 것을 규칙적으로 복제한다. 기준점은 기즈모 피벗(사용자 피벗이 있으면 그것)이다.
+     * LINEAR: 총 count 개가 되도록 offset 만큼씩 떨어뜨려 놓는다.
+     * CIRCULAR: 총 count 개를 axis(0=X,1=Y,2=Z) 둘레로 totalDeg 도 안에 고르게 놓는다. 360 이상이면 한 바퀴를 count 등분한다.
+     * MIRROR: 기준점을 지나는 axis 수직 평면에 대한 거울상 하나를 만든다. (scale 이 음수가 된다)
+     * 원본은 그대로 두고, 새로 만든 것만 선택된다. 되돌리기 가능.
+     */
+    static void arrayTool(Minecraft client, ArrayKind kind, int count, Vec3 offset, int axis, double totalDeg, boolean rotateCopies) {
+        List<Display> selection = GizmoEditor.selection();
+        Vec3 pivot = GizmoEditor.selectionPivot();
+        if (selection.isEmpty() || pivot == null) {
+            say(client, "dee.chat.no_selection");
+            return;
+        }
+        Captured cap = capture(selection);
+        int n = cap.snaps().size();
+        int copies = kind == ArrayKind.MIRROR ? 1 : Math.max(1, count - 1);
+        if ((long) copies * n > ARRAY_MAX_ENTITIES) {
+            say(client, "dee.chat.array_too_many", ARRAY_MAX_ENTITIES);
+            return;
+        }
+
+        List<EntitySnapshot> created = new ArrayList<>();
+        List<List<Integer>> groups = new ArrayList<>();
+        for (int k = 1; k <= copies; k++) {
+            for (EntitySnapshot s : cap.snaps()) {
+                UUID id = UUID.randomUUID();
+                created.add(switch (kind) {
+                    case LINEAR -> s.copyAs(id, s.pos.add(offset.scale(k)));
+                    case CIRCULAR -> {
+                        double step = Math.abs(totalDeg) >= 360.0 ? totalDeg / Math.max(1, count)
+                                : totalDeg / Math.max(1, count - 1);
+                        Vector3f ax = new Vector3f(axis == 0 ? 1f : 0f, axis == 1 ? 1f : 0f, axis == 2 ? 1f : 0f);
+                        Quaternionf r = new Quaternionf().rotationAxis((float) Math.toRadians(step * k), ax.x, ax.y, ax.z);
+                        yield s.rotatedAbout(id, r, pivot, rotateCopies);
+                    }
+                    case MIRROR -> s.mirroredAcross(id, axis, axis == 0 ? pivot.x : axis == 1 ? pivot.y : pivot.z);
+                });
+            }
+            for (List<Integer> g : cap.groups()) {
+                List<Integer> idx = new ArrayList<>();
+                for (int i : g) idx.add(i + (k - 1) * n);
+                groups.add(idx);
+            }
+        }
+        Component label = Component.translatable(switch (kind) {
+            case LINEAR -> "dee.history.array_linear";
+            case CIRCULAR -> "dee.history.array_circular";
+            case MIRROR -> "dee.history.array_mirror";
+        });
+        createAll(client, created, groups, label);
     }
 
     // ------------------------------------------------------------------

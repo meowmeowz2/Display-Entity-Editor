@@ -26,6 +26,10 @@ final class DeeSettings {
     static int outboxPerTick = 6;
     /** true 면 채팅/액션바에 진단 메시지를 띄운다. */
     static boolean debug = false;
+    /** 템플릿을 ~ ~ ~ 상대 좌표로 저장한다. (데이터팩에서 원하는 위치에 만들 때) */
+    static boolean exportRelative = false;
+    /** 템플릿을 저장할 때 그룹을 엔티티 태그(<이름>_g<번호>)로도 남긴다. */
+    static boolean exportGroupTags = false;
 
     // 기즈모 스냅 단위. 앞은 기본(Ctrl), 뒤는 세밀(Ctrl+Shift)
     static double snapMove = 0.5, snapMoveFine = 0.1;
@@ -85,6 +89,8 @@ final class DeeSettings {
         reach = 8.0;
         outboxPerTick = 6;
         debug = false;
+        exportRelative = false;
+        exportGroupTags = false;
         snapMove = 0.5;
         snapMoveFine = 0.1;
         snapRot = 15.0;
@@ -117,6 +123,8 @@ final class DeeSettings {
             }
         }
         debug = Boolean.parseBoolean(p.getProperty("debug", "false").trim());
+        exportRelative = Boolean.parseBoolean(p.getProperty("export_relative", "false").trim());
+        exportGroupTags = Boolean.parseBoolean(p.getProperty("export_group_tags", "false").trim());
     }
 
     static void save() {
@@ -127,6 +135,8 @@ final class DeeSettings {
             lines.add(f.id() + "=" + (f.integer() ? String.valueOf((long) v) : String.format(Locale.ROOT, "%s", v)));
         }
         lines.add("debug=" + debug);
+        lines.add("export_relative=" + exportRelative);
+        lines.add("export_group_tags=" + exportGroupTags);
         FileIo.writeLines(file(), lines);
     }
 }

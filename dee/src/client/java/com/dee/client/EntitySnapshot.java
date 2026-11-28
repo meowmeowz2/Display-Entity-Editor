@@ -1,6 +1,7 @@
 package com.dee.client;
 
 import com.dee.EntityNbt;
+import com.dee.TransformMath;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.UUIDUtil;
 import net.minecraft.nbt.CompoundTag;
@@ -8,9 +9,12 @@ import net.minecraft.nbt.FloatTag;
 import net.minecraft.nbt.IntArrayTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.NumericTag;
+import net.minecraft.nbt.StringTag;
 import net.minecraft.nbt.Tag;
 import net.minecraft.world.entity.Display;
 import net.minecraft.world.phys.Vec3;
+import org.joml.Quaternionf;
+import org.joml.Vector3f;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -92,16 +96,57 @@ final class EntitySnapshot {
      * (같은 파일을 여러 번 실행하거나 다른 월드에서 써도 UUID 가 겹치지 않는다)
      */
     String exportCommand() {
+        return exportCommand(null);
+    }
+
+    /**
+     * origin 이 null 이 아니면 위치를 origin 기준 상대 좌표(~dx ~dy ~dz)로 쓴다.
+     * 데이터팩 함수에서 `execute positioned <x y z> run function ...` 처럼 원하는 위치에서 실행하면 그 자리에 만들어진다.
+     * (Rotation 은 절대 값 그대로다)
+     */
+    String exportCommand(Vec3 origin) {
         CompoundTag nbt = data.copy();
         ListTag rot = new ListTag();
         rot.add(FloatTag.valueOf(yaw));
         rot.add(FloatTag.valueOf(pitch));
         nbt.put("Rotation", rot);
-        return String.format(Locale.ROOT, "summon %s %.5f %.5f %.5f %s", type, pos.x, pos.y, pos.z, nbt);
+        if (origin == null) {
+            return String.format(Locale.ROOT, "summon %s %.5f %.5f %.5f %s", type, pos.x, pos.y, pos.z, nbt);
+        }
+        return String.format(Locale.ROOT, "summon %s %s %s %s %s", type,
+                relative(pos.x - origin.x), relative(pos.y - origin.y), relative(pos.z - origin.z), nbt);
+    }
+
+    /** 0 이면 "~", 아니면 "~값". */
+    private static String relative(double offset) {
+        if (Math.abs(offset) < 0.000005) return "~";
+        return String.format(Locale.ROOT, "~%.5f", offset);
+    }
+
+    /** 좌표 하나를 읽는다. "12.5" 는 절대 값, "~" / "~1.5" 는 0 기준 오프셋이다. ^ (로컬 좌표) 는 지원하지 않는다. */
+    static double parseCoord(String token) {
+        if (token.startsWith("~")) {
+            return token.length() == 1 ? 0.0 : Double.parseDouble(token.substring(1));
+        }
+        return Double.parseDouble(token);
+    }
+
+    /** 태그 하나를 더한 복사본. (그룹을 태그로 내보낼 때 쓴다) */
+    EntitySnapshot withExtraTag(String tag) {
+        CompoundTag d = data.copy();
+        ListTag tags = d.getListOrEmpty("Tags").copy();
+        boolean present = false;
+        for (int i = 0; i < tags.size(); i++) {
+            if (tag.equals(tags.getStringOr(i, ""))) present = true;
+        }
+        if (!present) tags.add(StringTag.valueOf(tag));
+        d.put("Tags", tags);
+        return new EntitySnapshot(id, type, pos, yaw, pitch, d);
     }
 
     /**
      * "summon text_display x y z {nbt}" 한 줄을 읽어 새 UUID 의 모습으로 만든다.
+     * 좌표에 ~ 가 있으면 0 을 기준으로 한 오프셋으로 읽는다. (템플릿의 중심이 (0,0,0) 으로 잡힌다)
      * 지원하는 엔티티가 아니거나 형식이 틀리면 empty. 알 수 없는 NBT 키는 버린다. (KEYS 만 가져온다)
      */
     static Optional<EntitySnapshot> fromSummon(String line) {
@@ -115,9 +160,9 @@ final class EntitySnapshot {
         }
         double x, y, z;
         try {
-            x = Double.parseDouble(head[2]);
-            y = Double.parseDouble(head[3]);
-            z = Double.parseDouble(head[4]);
+            x = parseCoord(head[2]);
+            y = parseCoord(head[3]);
+            z = parseCoord(head[4]);
         } catch (NumberFormatException e) {
             return Optional.empty();
         }
@@ -140,6 +185,65 @@ final class EntitySnapshot {
             if (t != null) data.put(key, t.copy());
         }
         return Optional.of(new EntitySnapshot(UUID.randomUUID(), type, new Vec3(x, y, z), yaw, pitch, data));
+    }
+
+    // ---- 복제 도구용 변환 (배열 / 원형 / 대칭) ----
+
+    private static float num(ListTag list, int i, float fallback) {
+        return i < list.size() && list.get(i) instanceof NumericTag n ? n.floatValue() : fallback;
+    }
+
+    /** data 의 transformation 을 읽는다. 없는 부분은 항등. */
+    private TransformMath.Parts parts() {
+        CompoundTag t = data.getCompoundOrEmpty("transformation");
+        ListTag tr = t.getListOrEmpty("translation");
+        ListTag sc = t.getListOrEmpty("scale");
+        ListTag lr = t.getListOrEmpty("left_rotation");
+        ListTag rr = t.getListOrEmpty("right_rotation");
+        return new TransformMath.Parts(
+                new Vector3f(num(tr, 0, 0f), num(tr, 1, 0f), num(tr, 2, 0f)),
+                new Quaternionf(num(lr, 0, 0f), num(lr, 1, 0f), num(lr, 2, 0f), num(lr, 3, 1f)),
+                new Vector3f(num(sc, 0, 1f), num(sc, 1, 1f), num(sc, 2, 1f)),
+                new Quaternionf(num(rr, 0, 0f), num(rr, 1, 0f), num(rr, 2, 0f), num(rr, 3, 1f)));
+    }
+
+    private static ListTag floats(float... values) {
+        ListTag list = new ListTag();
+        for (float v : values) list.add(FloatTag.valueOf(v));
+        return list;
+    }
+
+    private static CompoundTag partsTag(TransformMath.Parts p) {
+        CompoundTag t = new CompoundTag();
+        t.put("left_rotation", floats(p.left().x, p.left().y, p.left().z, p.left().w));
+        t.put("right_rotation", floats(p.right().x, p.right().y, p.right().z, p.right().w));
+        t.put("translation", floats(p.translation().x, p.translation().y, p.translation().z));
+        t.put("scale", floats(p.scale().x, p.scale().y, p.scale().z));
+        return t;
+    }
+
+    /**
+     * 월드 회전 worldRot 로 center 둘레를 돌린 복사본(새 UUID). rotateModel 이 false 면 위치만 돌리고 모양은 그대로 둔다.
+     */
+    EntitySnapshot rotatedAbout(UUID newId, Quaternionf worldRot, Vec3 center, boolean rotateModel) {
+        double[] moved = TransformMath.rotatePoint(new double[]{pos.x, pos.y, pos.z},
+                new double[]{center.x, center.y, center.z}, worldRot);
+        CompoundTag d = data.copy();
+        if (rotateModel) {
+            TransformMath.Parts np = TransformMath.rotateAbout(parts(), TransformMath.orientation(yaw, pitch), worldRot);
+            d.put("transformation", partsTag(np));
+        }
+        return new EntitySnapshot(newId, type, new Vec3(moved[0], moved[1], moved[2]), yaw, pitch, d);
+    }
+
+    /** 월드 축 axis(0=X,1=Y,2=Z) 에 수직인 평면(좌표 plane)에 대한 거울상 복사본(새 UUID). */
+    EntitySnapshot mirroredAcross(UUID newId, int axis, double plane) {
+        double[] p = {pos.x, pos.y, pos.z};
+        p[axis] = TransformMath.mirrorCoord(p[axis], plane);
+        CompoundTag d = data.copy();
+        TransformMath.Parts np = TransformMath.mirror(parts(), TransformMath.orientation(yaw, pitch), axis);
+        d.put("transformation", partsTag(np));
+        return new EntitySnapshot(newId, type, new Vec3(p[0], p[1], p[2]), yaw, pitch, d);
     }
 
     String killCommand() {

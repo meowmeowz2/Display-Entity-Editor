@@ -18,15 +18,16 @@ final class EditorShortcuts {
 
     /** 단축키 동작. 순서는 {@link #DEFAULT_KEYS} / {@link #NAMES} 와 같다. */
     private static final int UNDO = 0, REDO = 1, CUT = 2, COPY = 3, PASTE = 4, DUPLICATE = 5, SELECT_ALL = 6,
-            GROUP = 7, DELETE = 8, SAVE = 9, LIBRARY = 10, HELP = 11;
+            GROUP = 7, DELETE = 8, SAVE = 9, LIBRARY = 10, HELP = 11, ALIGN = 12, AXIS_SPACE = 13, ARRAY = 14, PIVOT = 15;
     private static final int[] DEFAULT_KEYS = {
             InputConstants.KEY_Z, InputConstants.KEY_Y, InputConstants.KEY_X, InputConstants.KEY_C,
             InputConstants.KEY_V, InputConstants.KEY_D, InputConstants.KEY_A, InputConstants.KEY_G,
-            InputConstants.KEY_DELETE, InputConstants.KEY_S, InputConstants.KEY_O, InputConstants.KEY_H
+            InputConstants.KEY_DELETE, InputConstants.KEY_S, InputConstants.KEY_O, InputConstants.KEY_H,
+            InputConstants.KEY_T, InputConstants.KEY_R, InputConstants.KEY_B, InputConstants.KEY_P
     };
     private static final String[] NAMES = {
             "undo", "redo", "cut", "copy", "paste", "duplicate", "select_all",
-            "group", "delete", "save_template", "template_library", "help"
+            "group", "delete", "save_template", "template_library", "help", "align", "axis_space", "array", "pivot"
     };
     private static final int COUNT = NAMES.length;
     /** 조작 설정에 등록된 단축키. register() 전에는 null. */
@@ -51,6 +52,19 @@ final class EditorShortcuts {
     private static final int[] holdTicks = new int[COUNT];
     private static final int REPEAT_DELAY = 8;  // 0.4초 뒤부터
     private static final int REPEAT_EVERY = 2;  // 0.1초마다 한 단계
+
+    /** 숫자 키(윗줄 0~9, 키패드 0~9)가 하나라도 눌려 있는지. */
+    private static boolean digitDown(Minecraft client) {
+        int[] keys = {
+                InputConstants.KEY_0, InputConstants.KEY_1, InputConstants.KEY_2, InputConstants.KEY_3, InputConstants.KEY_4,
+                InputConstants.KEY_5, InputConstants.KEY_6, InputConstants.KEY_7, InputConstants.KEY_8, InputConstants.KEY_9,
+                InputConstants.KEY_NUMPAD0, InputConstants.KEY_NUMPAD1, InputConstants.KEY_NUMPAD2, InputConstants.KEY_NUMPAD3,
+                InputConstants.KEY_NUMPAD4, InputConstants.KEY_NUMPAD5, InputConstants.KEY_NUMPAD6, InputConstants.KEY_NUMPAD7,
+                InputConstants.KEY_NUMPAD8, InputConstants.KEY_NUMPAD9
+        };
+        for (int k : keys) if (isDown(client, k)) return true;
+        return false;
+    }
 
     /** 물리 키가 눌려 있는지. (26.3 의 InputConstants.isKeyDown(int) 를 그대로 쓴다) */
     static boolean isDown(Minecraft client, int key) {
@@ -148,6 +162,11 @@ final class EditorShortcuts {
                 if (!ctrl) EditorOps.deleteSelection(client, false);
                 continue;
             }
+            if (i == AXIS_SPACE) {
+                // 숫자 키(핫바 1~9, 키패드)는 이동/회전/크기 모드 전환 전용이라 축 기준 전환에는 쓰지 않는다
+                if (!ctrl && !digitDown(client)) GizmoEditor.toggleAxisSpace();
+                continue;
+            }
             if (!ctrl) continue;
             switch (i) {
                 case UNDO -> {
@@ -167,6 +186,12 @@ final class EditorShortcuts {
                 case SAVE -> {
                     EditorOps.promptSaveTemplate(client);
                     if (client.gui.screen() != null) return; // 이름 입력 창이 열렸으면 이번 틱의 나머지 처리는 하지 않는다
+                }
+                case ALIGN -> GizmoEditor.alignOrDistribute(client, shift);
+                case PIVOT -> GizmoEditor.setCustomPivot(client, shift);
+                case ARRAY -> {
+                    client.gui.setScreen(new ArrayToolScreen());
+                    return; // 화면이 열렸으니 이번 틱의 나머지 처리는 하지 않는다
                 }
                 case LIBRARY -> {
                     client.gui.setScreen(new TemplateLibraryScreen());

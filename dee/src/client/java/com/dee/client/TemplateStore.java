@@ -1,5 +1,7 @@
 package com.dee.client;
 
+import com.dee.TemplateNames;
+
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.world.phys.Vec3;
 
@@ -10,6 +12,8 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
+import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.stream.Stream;
@@ -23,6 +27,9 @@ import java.util.stream.Stream;
  *   # dee:center x y z            붙여넣을 때 이 점이 십자선 위치에 온다
  *   # dee:group TAB 0,1,2         그룹. 번호는 파일의 summon 줄 순서(0부터)
  *   summon text_display x y z {...}
+ *
+ * 상대 좌표로 저장하면(설정) summon 줄이 `summon text_display ~dx ~dy ~dz {...}` 이 되고 center 는 0 0 0 이다.
+ * 그룹을 태그로 내보내면(설정) 같은 그룹의 엔티티에 `<이름>_g<번호>` 태그가 붙는다. (에디터 주석은 그대로 둔다)
  */
 final class TemplateStore {
     private TemplateStore() {}
@@ -30,8 +37,10 @@ final class TemplateStore {
     private static final String EXT = ".mcfunction";
     private static final String CENTER = "# dee:center ";
     private static final String GROUP = "# dee:group ";
+    private static final String RELATIVE = "# dee:relative";
 
-    record Info(String name, int count, long modified) {}
+    /** 목록용 요약. sx/sy/sz 는 부품 위치의 가로·세로·깊이(블록), types 는 "text_display ×3, block_display ×2" 같은 구성. */
+    record Info(String name, int count, long modified, double sx, double sy, double sz, String types) {}
 
     record Loaded(List<EntitySnapshot> snaps, List<List<Integer>> groups, Vec3 center) {}
 
@@ -39,12 +48,9 @@ final class TemplateStore {
         return FabricLoader.getInstance().getConfigDir().resolve("dee_templates");
     }
 
-    /** 파일 이름으로 쓸 수 없는 글자를 _ 로 바꾼다. 비면 null. */
+    /** 저장 이름으로 정리한다. "폴더/이름" 으로 한 단계 폴더를 쓸 수 있다. 쓸 수 있는 글자가 없으면 null. (TemplateNames 참고) */
     static String sanitize(String raw) {
-        String s = raw.trim().replaceAll("[\\\\/:*?\"<>|\\p{Cntrl}]", "_");
-        while (s.startsWith(".")) s = s.substring(1);
-        if (s.length() > 60) s = s.substring(0, 60);
-        return s.isBlank() ? null : s.trim();
+        return TemplateNames.sanitize(raw);
     }
 
     private static Path pathOf(String name) {
@@ -55,27 +61,17 @@ final class TemplateStore {
         return Files.exists(pathOf(name));
     }
 
-    /** 저장된 템플릿 목록. 최근에 만든 것이 앞. */
+    /** 저장된 템플릿 목록. 최근에 만든 것이 앞. 폴더(한 단계) 안의 것도 "폴더/이름" 으로 포함한다. */
     static List<Info> list() {
         List<Info> out = new ArrayList<>();
         Path d = dir();
         if (!Files.isDirectory(d)) return out;
-        try (Stream<Path> files = Files.list(d)) {
+        try (Stream<Path> files = Files.walk(d, 2)) {
             for (Path f : (Iterable<Path>) files::iterator) {
-                String file = f.getFileName().toString();
-                if (!file.toLowerCase(Locale.ROOT).endsWith(EXT)) continue;
-                String name = file.substring(0, file.length() - EXT.length());
-                int count = 0;
-                long modified = 0;
-                try {
-                    for (String line : Files.readAllLines(f, StandardCharsets.UTF_8)) {
-                        if (line.startsWith("summon ")) count++;
-                    }
-                    modified = Files.getLastModifiedTime(f).toMillis();
-                } catch (IOException ignored) {
-                    // 못 읽는 파일도 목록에는 0개로 보여 준다
-                }
-                out.add(new Info(name, count, modified));
+                if (!Files.isRegularFile(f)) continue;
+                String rel = d.relativize(f).toString().replace('\\', '/');
+                if (!rel.toLowerCase(Locale.ROOT).endsWith(EXT)) continue;
+                out.add(summarize(rel.substring(0, rel.length() - EXT.length()), f));
             }
         } catch (IOException ignored) {
             // 목록을 못 읽으면 빈 목록
@@ -84,11 +80,65 @@ final class TemplateStore {
         return out;
     }
 
+    /** 파일 하나를 훑어 개수, 크기, 구성을 모은다. (NBT 는 읽지 않고 앞의 네 칸만 본다) */
+    private static Info summarize(String name, Path f) {
+        int count = 0;
+        long modified = 0;
+        double[] lo = {Double.MAX_VALUE, Double.MAX_VALUE, Double.MAX_VALUE};
+        double[] hi = {-Double.MAX_VALUE, -Double.MAX_VALUE, -Double.MAX_VALUE};
+        Map<String, Integer> types = new LinkedHashMap<>();
+        try {
+            for (String line : Files.readAllLines(f, StandardCharsets.UTF_8)) {
+                if (!line.startsWith("summon ")) continue;
+                count++;
+                String[] head = line.split("\\s+", 6);
+                if (head.length < 5) continue;
+                types.merge(head[1].replace("minecraft:", ""), 1, Integer::sum);
+                try {
+                    for (int i = 0; i < 3; i++) {
+                        double v = EntitySnapshot.parseCoord(head[2 + i]);
+                        lo[i] = Math.min(lo[i], v);
+                        hi[i] = Math.max(hi[i], v);
+                    }
+                } catch (NumberFormatException ignored) {
+                    // 읽을 수 없는 좌표는 크기 계산에서 뺀다
+                }
+            }
+            modified = Files.getLastModifiedTime(f).toMillis();
+        } catch (IOException ignored) {
+            // 못 읽는 파일도 목록에는 0개로 보여 준다
+        }
+        boolean any = lo[0] <= hi[0];
+        StringBuilder sb = new StringBuilder();
+        for (Map.Entry<String, Integer> e : types.entrySet()) {
+            if (sb.length() > 0) sb.append(", ");
+            sb.append(e.getKey()).append(" ×").append(e.getValue());
+        }
+        return new Info(name, count, modified,
+                any ? hi[0] - lo[0] : 0, any ? hi[1] - lo[1] : 0, any ? hi[2] - lo[2] : 0, sb.toString());
+    }
+
     /** 저장한다. 같은 이름이 있으면 덮어쓴다. 실패하면 false. */
     static boolean save(String name, List<EntitySnapshot> snaps, List<List<Integer>> groups, Vec3 center) {
+        boolean relative = DeeSettings.exportRelative;
+        List<EntitySnapshot> out = new ArrayList<>(snaps);
+        if (DeeSettings.exportGroupTags) {
+            String base = name.replaceAll("[^A-Za-z0-9_.+-]", "_");
+            for (int g = 0; g < groups.size(); g++) {
+                for (int idx : groups.get(g)) {
+                    if (idx >= 0 && idx < out.size()) out.set(idx, out.get(idx).withExtraTag(base + "_g" + g));
+                }
+            }
+        }
+
         List<String> lines = new ArrayList<>();
         lines.add("# dee-template 1");
-        lines.add(String.format(Locale.ROOT, "%s%.5f %.5f %.5f", CENTER, center.x, center.y, center.z));
+        if (relative) {
+            lines.add(RELATIVE);
+            lines.add(CENTER + "0 0 0"); // 상대 좌표라서 중심이 곧 기준점(~ ~ ~)이다
+        } else {
+            lines.add(String.format(Locale.ROOT, "%s%.5f %.5f %.5f", CENTER, center.x, center.y, center.z));
+        }
         for (List<Integer> g : groups) {
             StringBuilder sb = new StringBuilder(GROUP).append('\t');
             for (int i = 0; i < g.size(); i++) {
@@ -97,7 +147,7 @@ final class TemplateStore {
             }
             lines.add(sb.toString());
         }
-        for (EntitySnapshot s : snaps) lines.add(s.exportCommand());
+        for (EntitySnapshot s : out) lines.add(relative ? s.exportCommand(center) : s.exportCommand());
         return FileIo.writeLines(pathOf(name), lines);
     }
 
@@ -167,7 +217,16 @@ final class TemplateStore {
 
     static boolean delete(String name) {
         try {
-            return Files.deleteIfExists(pathOf(name));
+            Path file = pathOf(name);
+            boolean deleted = Files.deleteIfExists(file);
+            // 폴더가 비면 폴더도 지운다. (templates 폴더 자체는 남긴다)
+            Path parent = file.getParent();
+            if (deleted && parent != null && !parent.equals(dir())) {
+                try (Stream<Path> rest = Files.list(parent)) {
+                    if (rest.findAny().isEmpty()) Files.deleteIfExists(parent);
+                }
+            }
+            return deleted;
         } catch (IOException e) {
             return false;
         }

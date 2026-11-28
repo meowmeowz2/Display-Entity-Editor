@@ -8,6 +8,8 @@ import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
 import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
 import net.fabricmc.fabric.api.client.rendering.v1.hud.VanillaHudElements;
+import net.fabricmc.fabric.api.client.screen.v1.ScreenEvents;
+import net.fabricmc.fabric.api.client.screen.v1.Screens;
 import net.fabricmc.fabric.api.event.player.AttackBlockCallback;
 import net.fabricmc.fabric.api.event.player.AttackEntityCallback;
 import net.fabricmc.fabric.api.event.player.UseBlockCallback;
@@ -16,6 +18,7 @@ import net.fabricmc.fabric.api.event.player.UseItemCallback;
 import com.mojang.math.Transformation;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.screens.PauseScreen;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.Tag;
@@ -163,6 +166,16 @@ public class DisplayEditClient implements ClientModInitializer {
                 category
         ));
         DeeSettings.load();
+
+        // 일시정지(ESC) 메뉴 오른쪽 아래에 설정 버튼을 붙인다. 키를 따로 지정하지 않아도 설정 화면에 들어갈 수 있다.
+        ScreenEvents.AFTER_INIT.register((client, screen, scaledWidth, scaledHeight) -> {
+            if (!(screen instanceof PauseScreen)) return;
+            Button button = Button.builder(Component.translatable("dee.pause.settings"),
+                            b -> client.gui.setScreen(new SettingsScreen(screen)))
+                    .bounds(scaledWidth - 106, scaledHeight - 26, 100, 20)
+                    .build();
+            Screens.getWidgets(screen).add(button);
+        });
         EditorShortcuts.register(category); // 되돌리기/복사/붙여넣기 등 편집 단축키 (조작 설정에서 변경 가능)
 
         // 빈손으로 허공을 우클릭하면 UseItemCallback 이 호출되지 않고, 디스플레이 엔티티는

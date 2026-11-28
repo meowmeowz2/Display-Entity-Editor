@@ -1,6 +1,13 @@
 package com.dee.client;
 
 import com.dee.EntityNbt;
+import static com.dee.client.GizmoMath.angleOf;
+import static com.dee.client.GizmoMath.basis;
+import static com.dee.client.GizmoMath.lineParam;
+import static com.dee.client.GizmoMath.rayPlane;
+import static com.dee.client.GizmoMath.rayPointDistance;
+import static com.dee.client.GizmoMath.snap;
+import static com.dee.client.GizmoMath.wrap;
 import com.mojang.blaze3d.platform.InputConstants;
 import com.mojang.math.Transformation;
 import net.minecraft.client.KeyMapping;
@@ -67,7 +74,7 @@ final class GizmoEditor {
 
     /** 화살표 길이 = 카메라까지 거리 × 이 값. (화면에서 항상 비슷한 크기로 보이게) */
     private static final double ARM = 0.2;
-    private static final double NEAR = 0.05;
+    private static final double NEAR = GizmoView.NEAR;
     private static final float DEG = (float) (Math.PI / 180.0);
 
     private static final int[] AXIS_COLOR = {0xFFE5484D, 0xFF46A758, 0xFF3E63DD};
@@ -135,6 +142,13 @@ final class GizmoEditor {
     private static Pose previewed;
 
     private static Part hoverPart;
+    /**
+     * 축 기준 전환. 꺼짐(기본): 이동 = 월드 축, 회전 = 엔티티 축. 켜짐: 이동 = 엔티티(로컬) 축, 회전 = 월드 축.
+     * 크기 조절은 항상 로컬 축이다. 에디터를 나가면 꺼진다.
+     */
+    private static boolean altSpace;
+    /** 사용자가 정한 피벗(월드 좌표). null 이면 선택에서 자동으로 구한다. 에디터를 나가면 지워진다. */
+    private static Vec3 customPivot;
     private static Display hoverEntity;
     private static int syncTick;
     /** 마우스를 놓은 직후, 서버 반영이 오기 전에 옛 값을 다시 읽지 않도록 쉬는 틱 수 */
@@ -232,6 +246,15 @@ final class GizmoEditor {
         pose = null;
         hoverPart = null;
         hoverEntity = null;
+        altSpace = false;
+        customPivot = null;
+        DisplayGroups.flush();
+    }
+
+    /** 이동/회전의 축 기준을 월드 <-> 로컬로 바꾼다. 드래그 중에는 바꾸지 않는다. */
+    static void toggleAxisSpace() {
+        if (!active || drag != null) return;
+        altSpace = !altSpace;
     }
 
     // ---- 선택 ----
@@ -356,7 +379,22 @@ final class GizmoEditor {
 
     /** 선택의 기즈모 중심. 선택이 없으면 null. */
     static Vec3 selectionPivot() {
-        return pose == null ? null : pivot(pose);
+        if (pose == null) return null;
+        return customPivot != null ? customPivot : pivot(pose);
+    }
+
+    /**
+     * 피벗을 십자선이 가리키는 곳으로 정한다(clear 면 해제). 다중 선택의 기즈모 중심(회전·크기 기준)이 되고,
+     * 복사·복제·템플릿 저장·배열 도구의 기준점으로도 쓰인다. 단일 선택의 기즈모는 엔티티 자신을 기준으로 한다.
+     */
+    static void setCustomPivot(Minecraft client, boolean clear) {
+        if (!active || drag != null) return;
+        customPivot = clear ? null : EditorOps.cursorTarget(client);
+        if (pose != null) rebuildFrame();
+        DisplayEditClient.chat(client, clear
+                ? Component.translatable("dee.chat.pivot_cleared")
+                : Component.translatable("dee.chat.pivot_set",
+                String.format(Locale.ROOT, "%.2f %.2f %.2f", customPivot.x, customPivot.y, customPivot.z)));
     }
 
     /** 선택을 이 UUID 들로 바꾼다. 아직 클라이언트에 나타나지 않은 것은 나타날 때까지 기다린다. */
@@ -388,18 +426,83 @@ final class GizmoEditor {
     private static final double SELECT_ALL_RANGE = 32.0;
 
     /**
+     * 선택한 것을 한 축으로 정렬하거나(기본) 균등 분배한다(distribute). 축은 마우스를 올려 둔 기즈모 축(X/Y/Z)이다.
+     * 엔티티 위치(Pos)를 기준으로 하며 월드 축을 쓴다. 정렬은 평균 위치로 모으고, 분배는 양 끝을 고정한 채
+     * 사이를 같은 간격으로 편다. 되돌리기에 기록된다.
+     */
+    static void alignOrDistribute(Minecraft client, boolean distribute) {
+        if (!active || drag != null) return;
+        List<Display> sel = selection();
+        int need = distribute ? 3 : 2;
+        if (sel.size() < need) {
+            DisplayEditClient.chat(client, Component.translatable(
+                    distribute ? "dee.chat.distribute_need" : "dee.chat.align_need"));
+            return;
+        }
+        if (hoverPart == null || hoverPart == Part.CENTER) {
+            DisplayEditClient.chat(client, Component.translatable("dee.chat.align_axis"));
+            return;
+        }
+        int axis = hoverPart.ordinal();
+
+        List<EntitySnapshot> before = new ArrayList<>();
+        for (Display d : sel) before.add(EntitySnapshot.of(d));
+
+        double[] target = new double[before.size()];
+        if (distribute) {
+            Integer[] order = new Integer[before.size()];
+            for (int i = 0; i < order.length; i++) order[i] = i;
+            java.util.Arrays.sort(order, java.util.Comparator.<Integer>comparingDouble(i -> coord(before.get(i).pos, axis)));
+            double lo = coord(before.get(order[0]).pos, axis);
+            double hi = coord(before.get(order[order.length - 1]).pos, axis);
+            for (int k = 0; k < order.length; k++) {
+                target[order[k]] = lo + (hi - lo) * k / (order.length - 1);
+            }
+        } else {
+            double sum = 0;
+            for (EntitySnapshot s : before) sum += coord(s.pos, axis);
+            java.util.Arrays.fill(target, sum / before.size());
+        }
+
+        List<EntitySnapshot> after = new ArrayList<>();
+        boolean changed = false;
+        for (int i = 0; i < before.size(); i++) {
+            Vec3 p = before.get(i).pos;
+            Vec3 np = switch (axis) {
+                case 0 -> new Vec3(target[i], p.y, p.z);
+                case 1 -> new Vec3(p.x, target[i], p.z);
+                default -> new Vec3(p.x, p.y, target[i]);
+            };
+            after.add(before.get(i).with(np, null));
+            if (np.distanceToSqr(p) > 1.0E-10) {
+                changed = true;
+                outbox.add(String.format(Locale.ROOT, "tp %s %.5f %.5f %.5f", before.get(i).id, np.x, np.y, np.z));
+            }
+        }
+        if (!changed) return;
+        EditorOps.recordTransform(Component.translatable(distribute ? "dee.history.distribute" : "dee.history.align"), before, after);
+        DisplayEditClient.chat(client, Component.translatable(distribute ? "dee.chat.distributed" : "dee.chat.aligned",
+                sel.size(), "XYZ".substring(axis, axis + 1)));
+        holdRefresh = 10 + outbox.size() / DeeSettings.outboxPerTick;
+    }
+
+    private static double coord(Vec3 v, int axis) {
+        return axis == 0 ? v.x : axis == 1 ? v.y : v.z;
+    }
+
+    /**
      * Ctrl+A: 카메라 화면 안에 보이는 가까운(32칸) 디스플레이를 선택한다. 그룹이면 그룹 전체가 들어간다.
      * "보인다"는 디스플레이의 위치가 화면 영역 안에 있다는 뜻이다. (블록 뒤에 가려졌는지는 보지 않는다)
      */
     static void selectAllNearby(Minecraft client) {
         if (client.level == null || client.player == null) return;
-        View v = View.of(client, client.player, 1.0f);
-        Vec3 eye = v.eye;
+        GizmoView v = GizmoView.of(client, client.player, 1.0f);
+        Vec3 eye = v.eye();
         List<Display> all = client.level.getEntitiesOfClass(
                 Display.class, client.player.getBoundingBox().inflate(SELECT_ALL_RANGE), d -> {
                     if (d.position().distanceToSqr(eye) > SELECT_ALL_RANGE * SELECT_ALL_RANGE) return false;
                     double[] sc = v.project(d.position());
-                    return sc != null && sc[0] >= 0 && sc[0] <= v.w && sc[1] >= 0 && sc[1] <= v.h;
+                    return sc != null && sc[0] >= 0 && sc[0] <= v.w() && sc[1] >= 0 && sc[1] <= v.h();
                 });
         if (all.isEmpty()) return;
         Set<UUID> next = new LinkedHashSet<>();
@@ -468,7 +571,7 @@ final class GizmoEditor {
             sum = sum.add(pivotOf(m instanceof Display.BlockDisplay, readPose(EntityNbt.save(m))));
         }
         Pose p = new Pose();
-        p.pos = sum.scale(1.0 / members.size());
+        p.pos = customPivot != null ? customPivot : sum.scale(1.0 / members.size());
         return p;
     }
 
@@ -548,7 +651,7 @@ final class GizmoEditor {
             return;
         }
 
-        View v = View.of(client, player, 1.0f);
+        GizmoView v = GizmoView.of(client, player, 1.0f);
 
         if (drag != null) {
             snapOn = ctrl;                                   // 다중 선택 키를 누르는 동안 스냅
@@ -799,14 +902,21 @@ final class GizmoEditor {
         next.translation.set(start.translation).add(p0).sub(p1);
     }
 
-    /** 모드별 축 방향(월드, 단위벡터). 이동: 월드 축 / 회전: 엔티티 축 / 크기: 엔티티 × left_rotation 축 */
+    /**
+     * 모드별 축 방향(월드, 단위벡터). 이동: 월드 축 / 회전: 엔티티 축 / 크기: 엔티티 × left_rotation 축.
+     * altSpace 가 켜져 있으면 이동은 엔티티 × left_rotation 축(로컬), 회전은 월드 축이 된다.
+     */
     private static Vec3 axisWorld(Mode m, int i, Pose p) {
         Vector3f e = new Vector3f(i == 0 ? 1f : 0f, i == 1 ? 1f : 0f, i == 2 ? 1f : 0f);
         Vector3f out = new Vector3f(e);
         switch (m) {
-            case ROTATE -> p.orientation().transform(e, out);
+            case ROTATE -> {
+                if (!altSpace) p.orientation().transform(e, out);
+            }
             case SCALE -> new Quaternionf(p.orientation()).mul(p.left).transform(e, out);
-            default -> { }
+            case MOVE -> {
+                if (altSpace) new Quaternionf(p.orientation()).mul(p.left).transform(e, out);
+            }
         }
         return new Vec3(out.x, out.y, out.z).normalize();
     }
@@ -815,88 +925,14 @@ final class GizmoEditor {
     // 시선 / 투영
     // ------------------------------------------------------------------
 
-    private record View(Vec3 eye, Vec3 dir, Vec3 right, Vec3 up, double tanHalf, int w, int h) {
-        static View of(Minecraft client, Player player, float partial) {
-            Vec3 eye = player.getEyePosition(partial);
-            Vec3 dir = player.getViewVector(partial).normalize();
-            double yaw = Math.toRadians(player.getViewYRot(partial));
-            Vec3 right = new Vec3(-Math.cos(yaw), 0, -Math.sin(yaw));
-            Vec3 up = right.cross(dir);
-            // 설정의 FOV(세로). 달리기/비행으로 바뀌는 FOV 효과는 반영하지 않는다.
-            double fov = client.options.fov().get();
-            int w = client.getWindow().getGuiScaledWidth();
-            int h = client.getWindow().getGuiScaledHeight();
-            return new View(eye, dir, right, up, Math.tan(Math.toRadians(fov) / 2.0), w, h);
-        }
-
-        /** 화면 좌표 {x, y}. 카메라 뒤면 null. */
-        double[] project(Vec3 p) {
-            Vec3 rel = p.subtract(eye);
-            double z = rel.dot(dir);
-            if (z < NEAR) return null;
-            double k = (h / 2.0) / (z * tanHalf);
-            return new double[]{w / 2.0 + rel.dot(right) * k, h / 2.0 - rel.dot(up) * k};
-        }
-
-        double depth(Vec3 p) {
-            return p.subtract(eye).dot(dir);
-        }
-    }
-
-    /** 시선(직선)과 직선 O + t·a 가 가장 가까운 지점의 t. 거의 평행이면 NaN. */
-    private static double lineParam(View v, Vec3 o, Vec3 a) {
-        Vec3 w0 = o.subtract(v.eye);
-        double b = a.dot(v.dir);
-        double c = a.dot(w0);
-        double e = v.dir.dot(w0);
-        double den = 1.0 - b * b;
-        if (den < 1e-4) return Double.NaN;
-        return (b * e - c) / den;
-    }
-
-    /** 시선과 평면(point, normal)의 교점. 평행이거나 뒤쪽이면 null. */
-    private static Vec3 rayPlane(View v, Vec3 point, Vec3 normal) {
-        double denom = normal.dot(v.dir);
-        if (Math.abs(denom) < 1e-4) return null;
-        double s = point.subtract(v.eye).dot(normal) / denom;
-        if (s <= 0) return null;
-        return v.eye.add(v.dir.scale(s));
-    }
-
-    /** 점과 시선 사이 거리. 카메라 뒤면 무한대. */
-    private static double rayPointDistance(View v, Vec3 p) {
-        Vec3 rel = p.subtract(v.eye);
-        double s = rel.dot(v.dir);
-        if (s < 0) return Double.MAX_VALUE;
-        return rel.subtract(v.dir.scale(s)).length();
-    }
-
-    private static Vec3[] basis(Vec3 axis) {
-        Vec3 h = Math.abs(axis.y) < 0.9 ? new Vec3(0, 1, 0) : new Vec3(1, 0, 0);
-        Vec3 u = axis.cross(h).normalize();
-        Vec3 w = axis.cross(u).normalize();
-        return new Vec3[]{u, w};
-    }
-
-    private static double angleOf(Vec3 rel, Vec3 axis) {
-        Vec3[] b = basis(axis);
-        return Math.atan2(rel.dot(b[1]), rel.dot(b[0]));
-    }
-
-    private static double wrap(double a) {
-        while (a > Math.PI) a -= 2 * Math.PI;
-        while (a <= -Math.PI) a += 2 * Math.PI;
-        return a;
-    }
-
     // ------------------------------------------------------------------
     // 핸들 선택
     // ------------------------------------------------------------------
 
-    private static Part pickPart(View v) {
+    private static Part pickPart(GizmoView v) {
         if (pose == null) return null;
         Vec3 o = pivot(pose);
-        double dist = Math.max(0.5, v.eye.distanceTo(o));
+        double dist = Math.max(0.5, v.eye().distanceTo(o));
         double len = dist * ARM;
 
         double best = Double.MAX_VALUE;
@@ -963,7 +999,7 @@ final class GizmoEditor {
         boolean sticky;
     }
 
-    private static void beginDrag(Minecraft client, View v) {
+    private static void beginDrag(Minecraft client, GizmoView v) {
         Part part = hoverPart;
         if (part == null || pose == null) return;
 
@@ -972,17 +1008,21 @@ final class GizmoEditor {
         d.mode = mode;
         d.start = pose.copy();
         d.pivot = pivot(pose);
-        d.arm = Math.max(0.5, v.eye.distanceTo(d.pivot)) * ARM;
+        d.arm = Math.max(0.5, v.eye().distanceTo(d.pivot)) * ARM;
         if (part != Part.CENTER) {
             int i = part.ordinal();
             d.axis = axisWorld(mode, i, pose);
             d.localAxis = new Vector3f(i == 0 ? 1f : 0f, i == 1 ? 1f : 0f, i == 2 ? 1f : 0f);
+            if (mode == Mode.ROTATE && altSpace) {
+                // 월드 축을 엔티티 기준으로 옮긴다. (left_rotation 은 엔티티 방향 안쪽에서 적용된다)
+                pose.orientation().conjugate(new Quaternionf()).transform(d.localAxis, d.localAxis);
+            }
         }
 
         switch (mode) {
             case MOVE -> {
                 if (part == Part.CENTER) {
-                    d.normal = v.dir;
+                    d.normal = v.dir();
                     Vec3 hit = rayPlane(v, d.pivot, d.normal);
                     if (hit == null) return;
                     d.grab = hit;
@@ -1031,7 +1071,7 @@ final class GizmoEditor {
     }
 
     /** 시선에 맞춰 새 포즈를 계산하고 미리보기에 적용한다. (프레임마다 불린다) */
-    private static void updateDrag(Minecraft client, View v) {
+    private static void updateDrag(Minecraft client, GizmoView v) {
         Drag d = drag;
         if (d == null || selected == null || pose == null) return;
         boolean multi = isMulti();
@@ -1044,10 +1084,17 @@ final class GizmoEditor {
             case MOVE -> {
                 Vec3 delta;
                 if (kb) {
-                    // x, y, z 를 월드 축 기준 이동량(칸)으로 직접 입력
-                    delta = new Vec3(Mth.clamp(typedAt(d, 0, 0.0), -256.0, 256.0),
-                            Mth.clamp(typedAt(d, 1, 0.0), -256.0, 256.0),
-                            Mth.clamp(typedAt(d, 2, 0.0), -256.0, 256.0));
+                    // x, y, z 를 축 기준 이동량(칸)으로 직접 입력. (기본은 월드 축, 축 기준 전환이 켜지면 로컬 축)
+                    double mx = Mth.clamp(typedAt(d, 0, 0.0), -256.0, 256.0);
+                    double my = Mth.clamp(typedAt(d, 1, 0.0), -256.0, 256.0);
+                    double mz = Mth.clamp(typedAt(d, 2, 0.0), -256.0, 256.0);
+                    if (altSpace) {
+                        delta = axisWorld(Mode.MOVE, 0, d.start).scale(mx)
+                                .add(axisWorld(Mode.MOVE, 1, d.start).scale(my))
+                                .add(axisWorld(Mode.MOVE, 2, d.start).scale(mz));
+                    } else {
+                        delta = new Vec3(mx, my, mz);
+                    }
                 } else if (d.part == Part.CENTER) {
                     Vec3 hit = rayPlane(v, d.pivot, d.normal);
                     if (hit == null) return;
@@ -1080,6 +1127,11 @@ final class GizmoEditor {
                     // x, y, z 를 엔티티 축 기준 회전각(도)으로 직접 입력
                     double rx = typedAt(d, 0, 0.0), ry = typedAt(d, 1, 0.0), rz = typedAt(d, 2, 0.0);
                     delta = new Quaternionf().rotationXYZ((float) Math.toRadians(rx), (float) Math.toRadians(ry), (float) Math.toRadians(rz));
+                    if (altSpace) {
+                        // 월드 축 기준으로 입력한 회전을 엔티티 기준으로 옮긴다: O^-1 · R · O
+                        Quaternionf o = d.start.orientation();
+                        delta = o.conjugate(new Quaternionf()).mul(delta).mul(o);
+                    }
                     d.readout = String.format(Locale.ROOT, "%.1f°  %.1f°  %.1f°", rx, ry, rz);
                 } else {
                     double a = d.total;
@@ -1137,10 +1189,6 @@ final class GizmoEditor {
     }
 
     // ---- 스냅 / 수치 입력 ----
-
-    private static double snap(double value, double step) {
-        return Math.round(value / step) * step;
-    }
 
     private static double snapStep(Mode m) {
         return switch (m) {
@@ -1415,7 +1463,7 @@ final class GizmoEditor {
         if (client.gui.screen() != null) return;
         renderedSinceTick = true;
 
-        View v = View.of(client, client.player, partial);
+        GizmoView v = GizmoView.of(client, client.player, partial);
         if (drag != null) {
             updateDrag(client, v);
         } else if (pose != null) {
@@ -1423,6 +1471,10 @@ final class GizmoEditor {
         }
 
         if (pose != null) drawGizmo(g, v);
+        if (customPivot != null) {
+            double[] c = v.project(customPivot);
+            if (c != null) box(g, (int) c[0], (int) c[1], 5, COLOR_GROUP);
+        }
 
         // 윤곽선: 선택한 것(흰색). 드래그 중에는 하나일 때만 매 프레임 새로 읽어서 따라가게 하고, 여럿이면 그리지 않는다.
         cornersBudget = OUTLINE_BUDGET;
@@ -1447,7 +1499,13 @@ final class GizmoEditor {
             double[] s = v.project(hoverEntity.position());
             if (s != null) box(g, (int) s[0], (int) s[1], 5, COLOR_HOT);
             drawOutline(client, g, v, hoverEntity, COLOR_HOT, false);
-            g.centeredText(client.font, Component.translatable("dee.gizmo.hover", keyName("key.attack"), keyName("key.dee.open_editor"), keyName("key.use")), v.w / 2, v.h / 2 + 14, 0xFFFFE066);
+            g.centeredText(client.font, Component.translatable("dee.gizmo.hover", keyName("key.attack"), keyName("key.dee.open_editor"), keyName("key.use")), v.w() / 2, v.h() / 2 + 14, 0xFFFFE066);
+        }
+
+        // 이름을 붙여 둔 디스플레이(CustomName)면 이름을 보여 준다
+        if (drag == null && hoverEntity != null && hoverEntity.hasCustomName()) {
+            g.centeredText(client.font, Component.translatable("dee.gizmo.part_name", hoverEntity.getCustomName()),
+                    v.w() / 2, v.h() / 2 + 28, 0xFFFFFFFF);
         }
 
         // 바라보는 디스플레이가 그룹에 속해 있으면 그 그룹 전체의 경계를 보여 준다
@@ -1458,35 +1516,41 @@ final class GizmoEditor {
 
         // 상단 안내
         Component modeName = Component.translatable("dee.gizmo.mode." + mode.name().toLowerCase(Locale.ROOT));
-        g.centeredText(client.font, Component.translatable("dee.gizmo.title", modeName), v.w / 2, 6, 0xFFFFFFFF);
+        g.centeredText(client.font, Component.translatable("dee.gizmo.title", modeName), v.w() / 2, 6, 0xFFFFFFFF);
         g.centeredText(client.font, Component.translatable("dee.gizmo.help",
                 keyName("key.hotbar.1"), keyName("key.hotbar.2"), keyName("key.hotbar.3"),
-                keyName("key.attack"), keyName("key.use")), v.w / 2, 18, 0xFFA0A0A0);
-        g.centeredText(client.font, Component.translatable("dee.gizmo.help_hint"), v.w / 2, 30, 0xFF808080);
+                keyName("key.attack"), keyName("key.use")), v.w() / 2, 18, 0xFFA0A0A0);
+        g.centeredText(client.font, Component.translatable("dee.gizmo.help_hint"), v.w() / 2, 30, 0xFF808080);
         int infoY = 42;
         if (showHelp) {
             g.centeredText(client.font, Component.translatable("dee.gizmo.help2",
                     keyName("key.attack"), keyName("key.dee.multi_select"), keyName("key.use"),
-                    keyName("key.dee.open_editor")), v.w / 2, 42, 0xFFA0A0A0);
-            g.centeredText(client.font, Component.translatable("dee.gizmo.help3"), v.w / 2, 54, 0xFFA0A0A0);
-            g.centeredText(client.font, Component.translatable("dee.gizmo.help4"), v.w / 2, 66, 0xFFA0A0A0);
-            g.centeredText(client.font, Component.translatable("dee.gizmo.help5"), v.w / 2, 78, 0xFFA0A0A0);
+                    keyName("key.dee.open_editor")), v.w() / 2, 42, 0xFFA0A0A0);
+            g.centeredText(client.font, Component.translatable("dee.gizmo.help3"), v.w() / 2, 54, 0xFFA0A0A0);
+            g.centeredText(client.font, Component.translatable("dee.gizmo.help4"), v.w() / 2, 66, 0xFFA0A0A0);
+            g.centeredText(client.font, Component.translatable("dee.gizmo.help5"), v.w() / 2, 78, 0xFFA0A0A0);
             infoY = 90;
+        }
+        if (mode != Mode.SCALE) {
+            boolean world = (mode == Mode.MOVE) != altSpace; // 이동은 기본이 월드, 회전은 기본이 로컬
+            g.centeredText(client.font, Component.translatable("dee.gizmo.space",
+                    Component.translatable(world ? "dee.gizmo.space.world" : "dee.gizmo.space.local"),
+                    keyName("key.dee.axis_space")), v.w() / 2, v.h() - 36, 0xFF808080);
         }
         if (isMulti()) {
             DisplayGroups.Group group = selectionGroup();
             Component info = group != null
                     ? Component.translatable("dee.gizmo.group", group.name, members.size())
                     : Component.translatable("dee.gizmo.multi", members.size());
-            g.centeredText(client.font, info, v.w / 2, infoY, 0xFFFFE066);
+            g.centeredText(client.font, info, v.w() / 2, infoY, 0xFFFFE066);
         }
         if (drag != null) {
-            g.centeredText(client.font, Component.literal(drag.readout), v.w / 2, v.h / 2 + 14, 0xFFFFE066);
+            g.centeredText(client.font, Component.literal(drag.readout), v.w() / 2, v.h() / 2 + 14, 0xFFFFE066);
             if (drag.typing || drag.sticky) {
-                g.centeredText(client.font, typedLine(drag), v.w / 2, v.h / 2 + 26, COLOR_GROUP);
+                g.centeredText(client.font, typedLine(drag), v.w() / 2, v.h() / 2 + 26, COLOR_GROUP);
             } else {
                 g.centeredText(client.font, Component.translatable("dee.gizmo.drag_hint", keyName("key.dee.multi_select")),
-                        v.w / 2, v.h / 2 + 26, 0xFF808080);
+                        v.w() / 2, v.h() / 2 + 26, 0xFF808080);
             }
         }
         drawHistory(client, g, v);
@@ -1508,7 +1572,7 @@ final class GizmoEditor {
     }
 
     /** 되돌리기/다시 실행 기록 패널. 되돌리기/다시 실행/새 기록 직후 3초 동안, 그리고 도움말(H)을 켠 동안 화면 아래쪽에 보인다. */
-    private static void drawHistory(Minecraft client, GuiGraphicsExtractor g, View v) {
+    private static void drawHistory(Minecraft client, GuiGraphicsExtractor g, GizmoView v) {
         boolean recent = System.currentTimeMillis() - EditorHistory.changedAt() < 3000;
         if (!recent && !showHelp) return;
         List<Component> redo = EditorHistory.redoLabels(3);
@@ -1516,17 +1580,17 @@ final class GizmoEditor {
         if (redo.isEmpty() && undo.isEmpty()) return;
 
         int lineH = 10;
-        int y = v.h - 70 - (redo.size() + undo.size() + 1) * lineH;
+        int y = v.h() - 70 - (redo.size() + undo.size() + 1) * lineH;
         for (int i = redo.size() - 1; i >= 0; i--) { // 가장 먼 다시 실행부터 위에서 아래로
-            g.centeredText(client.font, Component.translatable("dee.gizmo.history_redo", redo.get(i)), v.w / 2, y, 0xFF707070);
+            g.centeredText(client.font, Component.translatable("dee.gizmo.history_redo", redo.get(i)), v.w() / 2, y, 0xFF707070);
             y += lineH;
         }
         g.centeredText(client.font,
                 Component.translatable("dee.gizmo.history_now", EditorHistory.undoCount(), EditorHistory.redoCount()),
-                v.w / 2, y, 0xFFFFE066);
+                v.w() / 2, y, 0xFFFFE066);
         y += lineH;
         for (int i = 0; i < undo.size(); i++) {
-            g.centeredText(client.font, Component.literal("- ").append(undo.get(i)), v.w / 2, y,
+            g.centeredText(client.font, Component.literal("- ").append(undo.get(i)), v.w() / 2, y,
                     i == 0 ? 0xFFFFFFFF : 0xFFB0B0B0);
             y += lineH;
         }
@@ -1537,9 +1601,9 @@ final class GizmoEditor {
         return Component.keybind(keyMappingName).copy().withStyle(style -> style.withColor(0xFFFFFF));
     }
 
-    private static void drawGizmo(GuiGraphicsExtractor g, View v) {
+    private static void drawGizmo(GuiGraphicsExtractor g, GizmoView v) {
         Vec3 o = pivot(pose);
-        double dist = Math.max(0.5, v.eye.distanceTo(o));
+        double dist = Math.max(0.5, v.eye().distanceTo(o));
         double len = dist * ARM;
         Part hot = drag != null ? drag.part : hoverPart;
 
@@ -1576,7 +1640,7 @@ final class GizmoEditor {
     }
 
     /** 월드 좌표 선분을 화면에 그린다. 카메라 앞쪽(near)에서 잘라낸다. */
-    private static void worldLine(GuiGraphicsExtractor g, View v, Vec3 p0, Vec3 p1, int color, int thickness) {
+    private static void worldLine(GuiGraphicsExtractor g, GizmoView v, Vec3 p0, Vec3 p1, int color, int thickness) {
         double z0 = v.depth(p0);
         double z1 = v.depth(p1);
         if (z0 < NEAR && z1 < NEAR) return;
@@ -1587,7 +1651,7 @@ final class GizmoEditor {
         if (a == null || b == null) return;
 
         // 화면 밖은 그리지 않는다. (가까이 가면 선이 화면보다 훨씬 길어져 fill 호출이 폭증한다)
-        double[] clipped = clipToScreen(a, b, v.w, v.h);
+        double[] clipped = clipToScreen(a, b, v.w(), v.h());
         if (clipped == null) return;
         double ax = clipped[0], ay = clipped[1], bx = clipped[2], by = clipped[3];
         double dx = bx - ax;
@@ -1665,7 +1729,7 @@ final class GizmoEditor {
     private static final double[] BOUNDS = new double[6]; // minX, minY, minZ, maxX, maxY, maxZ
     private static int boundsCount;
 
-    private static void drawGroupBorder(Minecraft client, GuiGraphicsExtractor g, View v, DisplayGroups.Group group) {
+    private static void drawGroupBorder(Minecraft client, GuiGraphicsExtractor g, GizmoView v, DisplayGroups.Group group) {
         long now = System.currentTimeMillis();
         if (!group.id.equals(boundsGroup) || now - boundsTime > 100) {
             computeGroupBounds(client, group);
@@ -1686,7 +1750,7 @@ final class GizmoEditor {
             worldLine(g, v, c[i], c[4 + i], COLOR_GROUP, 1);     // 기둥
         }
         g.centeredText(client.font, Component.translatable("dee.gizmo.group", group.name, boundsCount),
-                v.w / 2, v.h / 2 + 26, COLOR_GROUP);
+                v.w() / 2, v.h() / 2 + 26, COLOR_GROUP);
     }
 
     /** 멤버별 경계 캐시. 멤버마다 만료 시각이 달라야(아래 지터) 한 프레임에 전부 다시 계산하는 일이 없다. */
@@ -1841,7 +1905,7 @@ final class GizmoEditor {
     }
 
     /** 디스플레이의 윤곽선(상자 12변). fresh 면 캐시를 쓰지 않고 이번 프레임의 값을 읽는다. (드래그 중 따라가게) */
-    private static void drawOutline(Minecraft client, GuiGraphicsExtractor g, View v, Display e, int color, boolean fresh) {
+    private static void drawOutline(Minecraft client, GuiGraphicsExtractor g, GizmoView v, Display e, int color, boolean fresh) {
         if (e.isRemoved()) return;
         Vec3[] c = fresh ? worldCorners(client, e) : cornersOf(client, e);
         if (c == null) return;

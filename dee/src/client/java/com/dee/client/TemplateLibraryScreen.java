@@ -26,8 +26,13 @@ public class TemplateLibraryScreen extends Screen {
 
     private final List<Button> placeButtons = new ArrayList<>();
     private final List<Button> deleteButtons = new ArrayList<>();
+    /** 폴더의 전체 목록. infos 는 여기서 검색어로 거른 것이다. */
+    private List<TemplateStore.Info> allInfos = new ArrayList<>();
     private List<TemplateStore.Info> infos = new ArrayList<>();
     private EditBox nameBox;
+    private EditBox searchBox;
+    /** 검색어. 화면을 다시 만들어도(크기 변경 등) 남는다. */
+    private String query = "";
 
     private int left;
     private int contentW;
@@ -60,9 +65,20 @@ public class TemplateLibraryScreen extends Screen {
         addRenderableWidget(Button.builder(Component.translatable("dee.library.save"), b -> save())
                 .bounds(left + contentW - 104, NAME_Y, 104, ROW_H).build());
 
-        listTop = STATUS_Y + 9 + 8; // 상태 줄 아래로 목록을 시작한다
+        int searchY = STATUS_Y + 12;
+        searchBox = addRenderableWidget(new EditBox(font, left, searchY, contentW, ROW_H, Component.empty()));
+        searchBox.setMaxLength(40);
+        searchBox.setHint(Component.translatable("dee.library.search_hint"));
+        searchBox.setValue(query);
+        searchBox.setResponder(text -> {
+            query = text;
+            armedDelete = null;
+            applyFilter();
+        });
+
+        listTop = searchY + ROW_H + 6; // 검색칸 아래로 목록을 시작한다
         int bottomY = height - 6 - ROW_H;
-        int listBottom = bottomY - 6;
+        int listBottom = bottomY - 18; // 아래에 미리보기 한 줄을 남긴다
         visibleRows = Math.max(1, (listBottom - listTop + 4) / PITCH);
 
         for (int i = 0; i < visibleRows; i++) {
@@ -82,7 +98,21 @@ public class TemplateLibraryScreen extends Screen {
     }
 
     private void reload() {
-        infos = TemplateStore.list();
+        allInfos = TemplateStore.list();
+        applyFilter();
+    }
+
+    /** 검색어(이름의 일부, 대소문자 무시)에 맞는 것만 남긴다. 폴더 이름으로도 찾을 수 있다. */
+    private void applyFilter() {
+        String q = query.trim().toLowerCase(java.util.Locale.ROOT);
+        if (q.isEmpty()) {
+            infos = allInfos;
+        } else {
+            infos = new ArrayList<>();
+            for (TemplateStore.Info info : allInfos) {
+                if (info.name().toLowerCase(java.util.Locale.ROOT).contains(q)) infos.add(info);
+            }
+        }
         firstRow = Math.min(firstRow, Math.max(0, infos.size() - visibleRows));
         relayout();
     }
@@ -188,7 +218,7 @@ public class TemplateLibraryScreen extends Screen {
         graphics.centeredText(font, Component.translatable("dee.library.hint"), width / 2, 18, 0xFFA0A0A0);
         graphics.text(font, fit(status.getString(), contentW), left, STATUS_Y, statusColor, false);
 
-        if (infos.isEmpty()) {
+        if (allInfos.isEmpty()) {
             graphics.centeredText(font, Component.translatable("dee.library.empty"), width / 2, listTop + 8, 0xFF808080);
         }
         int textW = contentW - 140;
@@ -201,8 +231,28 @@ public class TemplateLibraryScreen extends Screen {
                 graphics.text(font, fit(Component.translatable("dee.library.confirm_delete").getString(), textW),
                         left, y + 6, COLOR_ERR, false);
             } else {
-                graphics.text(font, fit(info.name() + "  (" + info.count() + ")", textW), left, y + 6, 0xFFE0E0E0, false);
+                String size = info.count() > 0
+                        ? String.format(java.util.Locale.ROOT, " · %.1f×%.1f×%.1f", info.sx(), info.sy(), info.sz()) : "";
+                graphics.text(font, fit(info.name() + "  (" + info.count() + size + ")", textW), left, y + 6, 0xFFE0E0E0, false);
             }
+        }
+
+        // 마우스를 올린 줄의 구성(미리보기)을 아래에 보여 준다
+        int previewY = height - 6 - ROW_H - 14;
+        for (int i = 0; i < visibleRows; i++) {
+            int index = firstRow + i;
+            if (index >= infos.size()) break;
+            int y = listTop + i * PITCH;
+            if (mouseX >= left && mouseX <= left + contentW && mouseY >= y && mouseY < y + ROW_H) {
+                TemplateStore.Info info = infos.get(index);
+                String types = info.types().isEmpty() ? "-" : info.types();
+                graphics.text(font, fit(Component.translatable("dee.library.preview", types).getString(), contentW),
+                        left, previewY, 0xFF808080, false);
+                break;
+            }
+        }
+        if (!allInfos.isEmpty() && infos.isEmpty()) {
+            graphics.centeredText(font, Component.translatable("dee.library.no_match"), width / 2, listTop + 8, 0xFF808080);
         }
     }
 }

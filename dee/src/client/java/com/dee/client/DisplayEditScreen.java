@@ -75,6 +75,7 @@ public class DisplayEditScreen extends Screen {
     private static final int SECTION_POSITION = 2;
     private static final int SECTION_TAGS = Draft.SECTION_TAGS;
     private static final int SECTION_ANIMATION = Draft.SECTION_ANIMATION;
+    private static final int SECTION_RENDER = Draft.SECTION_RENDER;
 
     private static final int COLOR_OK = 0xFFE0E0E0;
     private static final int COLOR_ERR = 0xFFFF5555;
@@ -316,6 +317,12 @@ public class DisplayEditScreen extends Screen {
             cy = addAnimationRows(cy);
         }
 
+        // ▶ 렌더링 (밝기, 시야 거리, 그림자)
+        cy = addSection(SECTION_RENDER, "dee.section.render", cy);
+        if (draft.isSectionOpen(SECTION_RENDER)) {
+            cy = addRenderRows(cy, colW, rightX);
+        }
+
         // ▶ 태그
         cy = addSection(SECTION_TAGS, "dee.section.tags", cy);
         if (draft.isSectionOpen(SECTION_TAGS)) {
@@ -517,6 +524,21 @@ public class DisplayEditScreen extends Screen {
      * 태그는 /tag 와 같은 규칙(영문자, 숫자, _ - . +)만 입력할 수 있고, 비어 있는 줄은 저장되지 않는다.
      */
     private int addTagRows(int cy) {
+        // 이름(CustomName): 파트를 구분하려고 붙이는 이름. 화면에는 나오지 않고(CustomNameVisible 이 꺼져 있다) 에디터에서 보인다.
+        // 글자 모양이 있는 이름(컴포넌트)은 여기서 덮어쓰지 않도록 읽기 전용으로 둔다.
+        boolean styled = draft.get("CustomName") instanceof CompoundTag;
+        EditBox nameBox = addScroll(new EditBox(font, left, 0, contentW, ROW_H, Component.empty()), cy);
+        nameBox.setMaxLength(64);
+        nameBox.setHint(Component.translatable("dee.hint.part_name"));
+        nameBox.setTooltip(Tooltip.create(Component.translatable("dee.tooltip.part_name")));
+        nameBox.setValue(draft.getString("CustomName", ""));
+        nameBox.setEditable(!styled);
+        nameBox.setResponder(text -> {
+            if (text.isEmpty()) draft.remove("CustomName");
+            else draft.setString("CustomName", text);
+        });
+        cy += PITCH;
+
         List<String> rows = draft.getTagRows();
         int fieldW = contentW - ROW_H - GAP;
         for (int i = 0; i < rows.size(); i++) {
@@ -1172,6 +1194,81 @@ public class DisplayEditScreen extends Screen {
                     }
                 } catch (NumberFormatException ignored) {
                     // "-" 처럼 아직 완성되지 않은 입력은 무시
+                }
+            });
+            cy += PITCH;
+        }
+        return cy;
+    }
+
+    /**
+     * 렌더링 섹션: 밝기 고정(block / sky 0~15), 시야 거리(view_range), 그림자 반경·세기.
+     * 밝기는 켜면 {block, sky} 를 넣고 끄면 키를 지운다. (지우면 주변 빛을 따른다)
+     * 그림자 반경/세기는 블록·아이템 디스플레이에서만 의미가 있고, 텍스트는 글자 그림자(shadow)가 따로 있다.
+     */
+    private int addRenderRows(int cy, int colW, int rightX) {
+        boolean bright = draft.get("brightness") instanceof CompoundTag;
+        addScroll(Button.builder(
+                        Component.translatable("dee.option.entry", Component.translatable("dee.option.brightness"),
+                                Component.translatable(bright ? "dee.state.on" : "dee.state.off")),
+                        b -> {
+                            if (draft.get("brightness") instanceof CompoundTag) {
+                                draft.remove("brightness");
+                            } else {
+                                CompoundTag light = new CompoundTag();
+                                light.putInt("block", 15);
+                                light.putInt("sky", 15);
+                                draft.set("brightness", light);
+                            }
+                            rebuildWidgets();
+                        })
+                .bounds(left, 0, contentW, ROW_H)
+                .tooltip(Tooltip.create(Component.translatable("dee.tooltip.brightness")))
+                .build(), cy);
+        cy += PITCH;
+
+        if (draft.get("brightness") instanceof CompoundTag light) {
+            String[] ids = {"block", "sky"};
+            String[] labels = {"dee.label.light_block", "dee.label.light_sky"};
+            for (int i = 0; i < 2; i++) {
+                int cx = i == 0 ? left : rightX;
+                final String id = ids[i];
+                Component label = Component.translatable(labels[i]);
+                int lw = font.width(label) + 6;
+                addLabel(label, cx, cy);
+                EditBox f = addScroll(new EditBox(font, cx + lw, 0, colW - lw, ROW_H, Component.empty()), cy);
+                f.setValue(String.valueOf(light.getIntOr(id, 15)));
+                bindFilter(f, s -> s.matches("\\d{0,2}"), s -> {
+                    if (s.isEmpty()) return;
+                    int v = Math.max(0, Math.min(15, Integer.parseInt(s)));
+                    if (draft.get("brightness") instanceof CompoundTag cur) {
+                        CompoundTag next = cur.copy();
+                        next.putInt(id, v);
+                        draft.set("brightness", next);
+                    }
+                });
+            }
+            cy += PITCH;
+        }
+
+        String[] ids = {"view_range", "shadow_radius", "shadow_strength"};
+        float[] defaults = {1.0f, 0.0f, 1.0f};
+        String[] labels = {"dee.label.view_range", "dee.label.shadow_radius", "dee.label.shadow_strength"};
+        String[] tips = {"dee.tooltip.view_range", "dee.tooltip.shadow_radius", "dee.tooltip.shadow_strength"};
+        int w = 0;
+        for (String l : labels) w = Math.max(w, font.width(Component.translatable(l)));
+        int rowLabelW = w + 6;
+        for (int i = 0; i < ids.length; i++) {
+            final String key = ids[i];
+            addLabel(Component.translatable(labels[i]), left, cy);
+            EditBox f = addScroll(new EditBox(font, left + rowLabelW, 0, contentW - rowLabelW, ROW_H, Component.empty()), cy);
+            f.setValue(formatFloat(draft.getFloat(key, defaults[i])));
+            f.setTooltip(Tooltip.create(Component.translatable(tips[i])));
+            bindFilter(f, s -> s.matches("\\d{0,4}(\\.\\d{0,4})?"), s -> {
+                try {
+                    draft.setFloat(key, Math.max(0f, Float.parseFloat(s)));
+                } catch (NumberFormatException ignored) {
+                    // "." 처럼 아직 완성되지 않은 입력은 무시
                 }
             });
             cy += PITCH;
