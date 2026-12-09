@@ -517,7 +517,7 @@ public final class RichTextToolbar {
         }
 
         // ---- 색상 선택기 ----
-        if (pickerOpen) renderPicker(g, mouseX, mouseY, delta);
+        if (pickerOpen) renderPicker(g, mouseX, mouseY);
 
         // ---- 툴팁 ----
         if (tip != null) {
@@ -542,7 +542,7 @@ public final class RichTextToolbar {
         g.fill(x + w - 1, y, x + w, y + h, color);
     }
 
-    private void renderPicker(GuiGraphicsExtractor g, int mouseX, int mouseY, float delta) {
+    private void renderPicker(GuiGraphicsExtractor g, int mouseX, int mouseY) {
         panel(g, popX, popY, POP_W, POP_H);
         int svX = svX();
         int svY = svY();
