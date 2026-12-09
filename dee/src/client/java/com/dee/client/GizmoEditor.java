@@ -617,7 +617,7 @@ final class GizmoEditor {
         while (client.options.keyPickItem.consumeClick()) { /* 가운데 클릭 무시 */ }
         // 친구 창(기본 O)은 에디터 모드에서 열지 않는다. Ctrl+O(템플릿 라이브러리)와 같은 키라서 함께 열리던 문제.
         // START_CLIENT_TICK 은 바닐라 입력 처리보다 먼저라서 여기서 눌림을 소비하면 바닐라가 열지 못한다.
-        while (client.options.keySocialInteractions.consumeClick()) { /* 눌림 소비 */ }
+        // The social-interactions key mapping was removed in Minecraft 26.4.
         if (DisplayEditClient.MULTI_SELECT != null) {
             while (DisplayEditClient.MULTI_SELECT.consumeClick()) { /* 눌림 횟수만 비운다. 상태는 isDown 으로 본다 */ }
         }

@@ -108,7 +108,7 @@ public class AdvancedNbtScreen extends Screen {
         for (int i = 0; i < fields.size(); i++) {
             EditBox f = fields.get(i);
             boolean visible = i >= firstRow && i < firstRow + visibleRows;
-            f.visible = visible;
+            f.setVisible(visible);
             f.active = visible;
             if (visible) f.setY(listTop + (i - firstRow) * PITCH);
         }
@@ -138,8 +138,8 @@ public class AdvancedNbtScreen extends Screen {
     }
 
     @Override
-    public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {
-        super.extractRenderState(graphics, mouseX, mouseY, delta);
+    public void extractRenderState(GuiGraphicsExtractor graphics) {
+        super.extractRenderState(graphics);
         graphics.centeredText(font, title, width / 2, 6, 0xFFFFFFFF);
         graphics.centeredText(font,
                 Component.translatable("dee.advanced.hint"),

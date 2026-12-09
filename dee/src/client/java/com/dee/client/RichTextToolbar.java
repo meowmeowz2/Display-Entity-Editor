@@ -121,7 +121,7 @@ public final class RichTextToolbar {
 
         this.hexBox = new EditBox(font, 0, 0, RIGHT_W, 16, Component.empty());
         hexBox.setMaxLength(7);
-        hexBox.visible = false;
+        hexBox.setVisible(false);
         hexBox.active = false;
         hexBox.setResponder(s -> {
             if (updatingHex) return;
@@ -144,7 +144,7 @@ public final class RichTextToolbar {
     /** 매 프레임 그리기 전에 부른다. 입력칸의 선택 범위를 읽는다. */
     public void update() {
         if (pickerOpen) {
-            if (!field.visible) closePicker();
+            if (!field.isVisible()) closePicker();
             return;
         }
         boolean wasSelecting = selFrom >= 0;
@@ -183,11 +183,11 @@ public final class RichTextToolbar {
         return String.format(Locale.ROOT,
                 "toolbar: focused=%s sel='%s' cursor=%d valueLen=%d richLen=%d range=[%d,%d) visible=%s shown=%s",
                 field.isFocused(), field.getHighlighted(), field.getCursorPosition(),
-                field.getValue().length(), rich.length(), selFrom, selTo, field.visible, isShown());
+                field.getValue().length(), rich.length(), selFrom, selTo, field.isVisible(), isShown());
     }
 
     private boolean isShown() {
-        return selFrom >= 0 && selTo > selFrom && selTo <= rich.length() && field.visible;
+        return selFrom >= 0 && selTo > selFrom && selTo <= rich.length() && field.isVisible();
     }
 
     /** 바는 선택 시작 글자 위에(공간이 없으면 입력칸 아래에), 색상 선택기는 바와 겹치지 않는 쪽에 둔다. */
@@ -266,7 +266,7 @@ public final class RichTextToolbar {
         boolean same = rich.all(selFrom, selTo, f -> Objects.equals(f.color(), first));
         setFromRgb(same && first != null ? first.getValue() : 0xFFFFFF);
         pickerOpen = true;
-        hexBox.visible = true;
+        hexBox.setVisible(true);
         hexBox.active = true;
         hexBox.setTextColor(COL_OK);
         writeHex();
@@ -277,7 +277,7 @@ public final class RichTextToolbar {
         pickerOpen = false;
         dragSv = false;
         dragHue = false;
-        hexBox.visible = false;
+        hexBox.setVisible(false);
         hexBox.active = false;
         if (wasOpen) focuser.accept(field); // 선택이 그대로 남아 있는 텍스트 칸으로 되돌린다
     }
@@ -575,7 +575,7 @@ public final class RichTextToolbar {
         int rx = rightX();
         g.fill(rx - 1, popY + 3, rx + RIGHT_W + 1, popY + 19, 0xFF000000);
         g.fill(rx, popY + 4, rx + RIGHT_W, popY + 18, 0xFF000000 | currentRgb());
-        hexBox.extractRenderState(g, mouseX, mouseY, delta);
+        hexBox.extractRenderState(g);
 
         int by = buttonsY();
         boolean overApply = in(mouseX, mouseY, rx, by, 30, 18);

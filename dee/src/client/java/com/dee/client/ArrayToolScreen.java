@@ -148,8 +148,8 @@ public class ArrayToolScreen extends Screen {
     }
 
     @Override
-    public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {
-        super.extractRenderState(graphics, mouseX, mouseY, delta);
+    public void extractRenderState(GuiGraphicsExtractor graphics) {
+        super.extractRenderState(graphics);
         graphics.centeredText(font, title, width / 2, 14, 0xFFFFFFFF);
         graphics.centeredText(font, Component.translatable("dee.array.hint"), width / 2, 26, 0xFFA0A0A0);
         int left = (width - W) / 2;

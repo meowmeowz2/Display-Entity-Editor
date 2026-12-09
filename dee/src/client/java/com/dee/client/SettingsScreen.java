@@ -130,8 +130,8 @@ public class SettingsScreen extends Screen {
     }
 
     @Override
-    public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {
-        super.extractRenderState(graphics, mouseX, mouseY, delta);
+    public void extractRenderState(GuiGraphicsExtractor graphics) {
+        super.extractRenderState(graphics);
         graphics.centeredText(font, title, width / 2, Math.max(6, top - 18), 0xFFFFFFFF);
         int x = width / 2 - (LABEL_W + BOX_W) / 2;
         int y = top;

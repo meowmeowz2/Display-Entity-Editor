@@ -123,9 +123,9 @@ public class TemplateLibraryScreen extends Screen {
             boolean visible = firstRow + i < infos.size();
             Button place = placeButtons.get(i);
             Button delete = deleteButtons.get(i);
-            place.visible = visible;
+            place.setVisible(visible);
             place.active = visible;
-            delete.visible = visible;
+            delete.setVisible(visible);
             delete.active = visible;
             if (visible) {
                 int y = listTop + i * PITCH;
@@ -212,8 +212,8 @@ public class TemplateLibraryScreen extends Screen {
     }
 
     @Override
-    public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {
-        super.extractRenderState(graphics, mouseX, mouseY, delta);
+    public void extractRenderState(GuiGraphicsExtractor graphics) {
+        super.extractRenderState(graphics);
         graphics.centeredText(font, title, width / 2, 6, 0xFFFFFFFF);
         graphics.centeredText(font, Component.translatable("dee.library.hint"), width / 2, 18, 0xFFA0A0A0);
         graphics.text(font, fit(status.getString(), contentW), left, STATUS_Y, statusColor, false);

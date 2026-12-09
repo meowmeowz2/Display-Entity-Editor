@@ -187,8 +187,8 @@ public class DisplayEditClient implements ClientModInitializer {
         HudElementRegistry.attachElementBefore(
                 VanillaHudElements.CHAT,
                 Identifier.fromNamespaceAndPath(DisplayEntityEditor.MOD_ID, "gizmo"),
-                (graphics, deltaTracker) -> GizmoEditor.render(
-                        Minecraft.getInstance(), graphics, deltaTracker.getGameTimeDeltaPartialTick(false)));
+                (graphics) -> GizmoEditor.render(
+                        Minecraft.getInstance(), graphics, Minecraft.getInstance().getDeltaTracker().getGameTimeDeltaPartialTick(false)));
 
         // 에디터 모드에서는 모든 블록 상호작용 차단. (크리에이티브에서 좌클릭을 누르고 있으면 블록이 연속으로
         // 부서지는데, 그것도 attack 콜백이 막는다.) 클릭 키 자체는 GizmoEditor.tick 이 소비한다.

@@ -9,7 +9,7 @@ import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.client.multiplayer.SessionSearchTrees;
 import net.minecraft.client.player.LocalPlayer;
-import net.minecraft.client.renderer.RenderPipelines;
+import net.minecraft.client.gui.render.GuiPipeline;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
@@ -495,21 +495,23 @@ public class ItemPickerScreen extends Screen {
     // ------------------------------------------------------------------
 
     @Override
-    public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {
-        super.extractRenderState(graphics, mouseX, mouseY, delta); // 배경 + [취소] 버튼
+    public void extractRenderState(GuiGraphicsExtractor graphics) {
+        super.extractRenderState(graphics);
+        int mouseX = graphics.mouseX();
+        int mouseY = graphics.mouseY(); // 배경 + [취소] 버튼
         graphics.centeredText(font, title, width / 2, 2, 0xFFFFFFFF);
 
         // 선택 안 된 탭 -> 본체 -> 스크롤러 -> 검색칸 -> 선택된 탭 순서는 바닐라와 같다
         for (CreativeModeTab tab : shownTabs) {
             if (tab != selectedTab) drawTab(graphics, mouseX, mouseY, tab);
         }
-        graphics.blit(RenderPipelines.GUI_TEXTURED, selectedTab.getBackgroundTexture(),
+        graphics.blit(GuiPipeline.TEXTURED, selectedTab.getBackgroundTexture(),
                 leftPos, topPos, 0.0F, 0.0F, IMAGE_W, IMAGE_H, 256, 256);
 
-        searchBox.extractRenderState(graphics, mouseX, mouseY, delta);
+        searchBox.extractRenderState(graphics);
         if (selectedTab.canScroll()) {
             Identifier sprite = canScroll() ? SCROLLER_SPRITE : SCROLLER_DISABLED_SPRITE;
-            graphics.blitSprite(RenderPipelines.GUI_TEXTURED, sprite,
+            graphics.blitSprite(GuiPipeline.TEXTURED, sprite,
                     leftPos + 175, topPos + 18 + (int) ((112 - 17) * scrollOffs), 12, 15);
         }
         drawTab(graphics, mouseX, mouseY, selectedTab);
@@ -584,7 +586,7 @@ public class ItemPickerScreen extends Screen {
         Identifier[] sprites = top
                 ? (selected ? SELECTED_TOP_TABS : UNSELECTED_TOP_TABS)
                 : (selected ? SELECTED_BOTTOM_TABS : UNSELECTED_BOTTOM_TABS);
-        graphics.blitSprite(RenderPipelines.GUI_TEXTURED,
+        graphics.blitSprite(GuiPipeline.TEXTURED,
                 sprites[Math.max(0, Math.min(tab.column(), sprites.length - 1))], x, y, 26, 32);
         graphics.item(tab.getIconItem(), x + 13 - 8, y + 16 - 8 + (top ? 1 : -1));
     }

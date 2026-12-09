@@ -1311,7 +1311,7 @@ public class DisplayEditScreen extends Screen {
             int y = origin + e.contentY();
             w.setY(y);
             boolean visible = y + w.getHeight() > boxTop && y < boxBottom;
-            w.visible = visible;
+            w.setVisible(visible);
             w.active = visible;
         }
     }
@@ -1573,7 +1573,9 @@ public class DisplayEditScreen extends Screen {
     // ------------------------------------------------------------------
 
     @Override
-    public void extractRenderState(GuiGraphicsExtractor context, int mouseX, int mouseY, float delta) {
+    public void extractRenderState(GuiGraphicsExtractor context) {
+        int mouseX = context.mouseX();
+        int mouseY = context.mouseY();
         // 커서 이동/입력에 맞춰 속성 툴팁 내용을 갱신 (바뀐 경우에만 다시 만든다)
         refreshPropsTooltip();
         if (toolbar != null) toolbar.update(); // 텍스트 칸의 블록 지정 범위 읽기
@@ -1584,7 +1586,7 @@ public class DisplayEditScreen extends Screen {
             context.fill(px, 24, px + PANEL_W, height - 6, 0xA0000000);
         }
         // 고정 위젯(하단 버튼)과 배경
-        super.extractRenderState(context, mouseX, mouseY, delta);
+        super.extractRenderState(context);
         context.centeredText(font, titleFor(draft), boxL + boxW / 2, 6, 0xFFFFFFFF);
         if (parts.size() >= 2) {
             int px = panelX();
@@ -1608,7 +1610,7 @@ public class DisplayEditScreen extends Screen {
 
         context.enableScissor(boxL, boxTop, boxR, boxBottom);
         for (Entry e : entries) {
-            if (e.widget().visible) e.widget().extractRenderState(context, mx, my, delta);
+            if (e.widget().visible) e.widget().extractRenderState(context);
         }
         int origin = originY();
         for (Label l : labels) {
