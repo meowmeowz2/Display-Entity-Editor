@@ -1,0 +1,44 @@
+name: Build Display Entity Editor
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build for Minecraft 26.4
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: dee
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v6
+
+      - name: Validate Gradle wrapper
+        uses: gradle/actions/wrapper-validation@v6
+
+      - name: Set up Java 25
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v5
+
+      - name: Build and run tests
+        run: ./gradlew build
+
+      - name: Upload mod JAR
+        uses: actions/upload-artifact@v7
+        with:
+          name: Display-Entity-Editor-Minecraft-26.4
+          path: dee/build/libs/*.jar
+          if-no-files-found: error
+          retention-days: 14
