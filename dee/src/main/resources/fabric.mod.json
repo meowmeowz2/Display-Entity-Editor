@@ -9,7 +9,7 @@
 	],
 	"contact": {
 		"homepage": "https://modrinth.com/mod/display-entity-editor",
-		"sources": ""
+		"sources": "https://github.com/meowmeowz2/Display-Entity-Editor"
 	},
 	"license": "MIT",
 	"description": "Edit display entities with a GUI instead of commands.",
@@ -18,8 +18,8 @@
 		"client": ["com.dee.client.DisplayEditClient"]
 	},
 	"depends": {
-		"fabricloader": ">=0.19.5",
-		"minecraft": "~26.3",
+		"fabricloader": ">=0.20.1",
+		"minecraft": "~26.4",
 		"java": ">=25",
 		"fabric-api": "*"
 	}
