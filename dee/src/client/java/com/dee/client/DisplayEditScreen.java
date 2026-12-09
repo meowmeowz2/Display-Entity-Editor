@@ -1610,7 +1610,7 @@ public class DisplayEditScreen extends Screen {
 
         context.enableScissor(boxL, boxTop, boxR, boxBottom);
         for (Entry e : entries) {
-            if (e.widget().visible) e.widget().extractRenderState(context);
+            if (e.widget().isVisible()) e.widget().extractRenderState(context);
         }
         int origin = originY();
         for (Label l : labels) {
@@ -1623,7 +1623,7 @@ public class DisplayEditScreen extends Screen {
 
         drawScrollbar(context);
         // 글자를 블록 지정했을 때 뜨는 서식 툴바. 다른 모든 것 위에 그린다.
-        if (toolbar != null) toolbar.render(context, mouseX, mouseY, delta);
+        if (toolbar != null) toolbar.render(context, mouseX, mouseY);
         // 진단용 (툴바가 안 뜨는 원인을 찾으면 지우세요)
 //        if (draft.type() == Draft.Type.TEXT && !draft.isAdvancedText()) {
 //            context.text(font, toolbar != null ? toolbar.debugLine() : "toolbar: null (rich == null, 서식 모델로 못 읽음)",

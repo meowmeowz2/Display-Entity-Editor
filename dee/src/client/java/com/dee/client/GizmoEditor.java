@@ -960,7 +960,7 @@ final class GizmoEditor {
             } else {
                 double t = lineParam(v, o, a);
                 if (Double.isNaN(t)) t = 0; // 평행이면 시작점 기준
-                t = Mth.clamp(t, len * 0.15, len);
+                t = Math.max(len * 0.15, Math.min(len, t));
                 double d = rayPointDistance(v, o.add(a.scale(t)));
                 if (d < dist * 0.025 && d / dist < best) {
                     best = d / dist;
@@ -1085,9 +1085,9 @@ final class GizmoEditor {
                 Vec3 delta;
                 if (kb) {
                     // x, y, z 를 축 기준 이동량(칸)으로 직접 입력. (기본은 월드 축, 축 기준 전환이 켜지면 로컬 축)
-                    double mx = Mth.clamp(typedAt(d, 0, 0.0), -256.0, 256.0);
-                    double my = Mth.clamp(typedAt(d, 1, 0.0), -256.0, 256.0);
-                    double mz = Mth.clamp(typedAt(d, 2, 0.0), -256.0, 256.0);
+                    double mx = Math.max(-256.0, Math.min(256.0, typedAt(d, 0, 0.0)));
+                    double my = Math.max(-256.0, Math.min(256.0, typedAt(d, 1, 0.0)));
+                    double mz = Math.max(-256.0, Math.min(256.0, typedAt(d, 2, 0.0)));
                     if (altSpace) {
                         delta = axisWorld(Mode.MOVE, 0, d.start).scale(mx)
                                 .add(axisWorld(Mode.MOVE, 1, d.start).scale(my))
@@ -1103,7 +1103,7 @@ final class GizmoEditor {
                 } else {
                     double t = lineParam(v, d.pivot, d.axis);
                     if (Double.isNaN(t)) return;
-                    double dist = Mth.clamp(t - d.t0, -256.0, 256.0);
+                    double dist = Math.max(-256.0, Math.min(256.0, t - d.t0));
                     if (snapOn) dist = snap(dist, step);
                     delta = d.axis.scale(dist);
                 }
@@ -1164,7 +1164,7 @@ final class GizmoEditor {
                     }
                     fs[0] = fs[1] = fs[2] = f;
                 }
-                for (int i = 0; i < 3; i++) fs[i] = Mth.clamp(fs[i], 0.01, 100.0);
+                for (int i = 0; i < 3; i++) fs[i] = Math.max(0.01, Math.min(100.0, fs[i]));
                 for (int i = 0; i < 3; i++) {
                     // 마우스 조작: 다중 선택은 어느 핸들이든 균등 배율, 단일 선택은 잡은 축만
                     if (!kb && !multi && d.part != Part.CENTER && d.part.ordinal() != i) continue;

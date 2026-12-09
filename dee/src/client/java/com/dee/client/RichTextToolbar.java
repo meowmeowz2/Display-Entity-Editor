@@ -476,7 +476,7 @@ public final class RichTextToolbar {
         };
     }
 
-    public void render(GuiGraphicsExtractor g, int mouseX, int mouseY, float delta) {
+    public void render(GuiGraphicsExtractor g, int mouseX, int mouseY) {
         if (!isShown()) return;
         layout();
         int hover = hit(mouseX, mouseY);

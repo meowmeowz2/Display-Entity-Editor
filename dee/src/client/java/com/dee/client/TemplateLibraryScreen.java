@@ -214,6 +214,8 @@ public class TemplateLibraryScreen extends Screen {
     @Override
     public void extractRenderState(GuiGraphicsExtractor graphics) {
         super.extractRenderState(graphics);
+        int mouseX = graphics.mouseX();
+        int mouseY = graphics.mouseY();
         graphics.centeredText(font, title, width / 2, 6, 0xFFFFFFFF);
         graphics.centeredText(font, Component.translatable("dee.library.hint"), width / 2, 18, 0xFFA0A0A0);
         graphics.text(font, fit(status.getString(), contentW), left, STATUS_Y, statusColor, false);
