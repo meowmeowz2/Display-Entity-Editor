@@ -538,7 +538,7 @@ public final class Draft {
         summoned.put("Rotation", floats(rot[0], rot[1]));
         summoned.put("UUID", new IntArrayTag(UUIDUtil.uuidToIntArray(id)));
         if (creating && aligning()) snapToBlock(); // 만드는 중에 scale/translation 을 바꿨어도 마지막에 맞춘다
-        return "summon " + type.entityId() + " " + posString() + " " + summoned;
+        return "minecraft:summon " + type.entityId() + " " + posString() + " " + summoned;
     }
 
     // ---- 서버로 보낼 명령 ----
@@ -553,7 +553,7 @@ public final class Draft {
             if (aligning()) snapToBlock(); // 만드는 중에 scale/translation 을 바꿨어도 마지막에 맞춘다
             CompoundTag summoned = working.copy();
             summoned.put("Rotation", floats(rot[0], rot[1]));
-            return List.of("summon " + type.entityId() + " " + posString() + " " + summoned);
+            return List.of("minecraft:summon " + type.entityId() + " " + posString() + " " + summoned);
         }
 
         List<String> commands = new ArrayList<>();
@@ -575,16 +575,16 @@ public final class Draft {
             }
         }
         if (!changed.isEmpty()) {
-            commands.add("data merge entity " + uuid + " " + changed);
+            commands.add("minecraft:data merge entity " + uuid + " " + changed);
         }
         for (Map.Entry<String, Tag> entry : replaced.entrySet()) {
-            commands.add("data modify entity " + uuid + " " + entry.getKey() + " set value " + entry.getValue());
+            commands.add("minecraft:data modify entity " + uuid + " " + entry.getKey() + " set value " + entry.getValue());
         }
 
         for (String key : original.keySet()) {
             if (key.equals("Tags")) continue;
             if (!working.contains(key)) {
-                commands.add("data remove entity " + uuid + " " + key);
+                commands.add("minecraft:data remove entity " + uuid + " " + key);
             }
         }
 
@@ -595,15 +595,15 @@ public final class Draft {
         for (int i = 0; i < originalList.size(); i++) before.add(originalList.getStringOr(i, ""));
         LinkedHashSet<String> after = currentTags();
         for (String tag : before) {
-            if (!tag.isEmpty() && !after.contains(tag)) commands.add("tag " + uuid + " remove " + tag);
+            if (!tag.isEmpty() && !after.contains(tag)) commands.add("minecraft:tag " + uuid + " remove " + tag);
         }
         for (String tag : after) {
-            if (!before.contains(tag)) commands.add("tag " + uuid + " add " + tag);
+            if (!before.contains(tag)) commands.add("minecraft:tag " + uuid + " add " + tag);
         }
 
         // 위치/방향이 바뀌었으면 tp (teleport_duration 이 있으면 부드럽게 이동한다)
         if (!Arrays.equals(pos, originalPos) || !Arrays.equals(rot, originalRot)) {
-            commands.add("tp " + uuid + " " + posString() + " " + rotString());
+            commands.add("minecraft:tp " + uuid + " " + posString() + " " + rotString());
         }
         return commands;
     }
