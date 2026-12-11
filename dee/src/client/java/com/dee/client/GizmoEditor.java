@@ -482,7 +482,7 @@ final class GizmoEditor {
             after.add(before.get(i).with(np, null));
             if (np.distanceToSqr(p) > 1.0E-10) {
                 changed = true;
-                outbox.add(String.format(Locale.ROOT, "tp %s %.5f %.5f %.5f", before.get(i).id, np.x, np.y, np.z));
+                outbox.add(String.format(Locale.ROOT, "minecraft:tp %s %.5f %.5f %.5f", before.get(i).id, np.x, np.y, np.z));
             }
         }
         if (!changed) return;
@@ -1450,12 +1450,12 @@ final class GizmoEditor {
     private static List<String> commandsFor(String id, Pose from, Pose to) {
         List<String> out = new ArrayList<>(2);
         if (!to.pos.equals(from.pos)) {
-            out.add(String.format(Locale.ROOT, "tp %s %.5f %.5f %.5f", id, to.pos.x, to.pos.y, to.pos.z));
+            out.add(String.format(Locale.ROOT, "minecraft:tp %s %.5f %.5f %.5f", id, to.pos.x, to.pos.y, to.pos.z));
         }
         boolean transformChanged = !to.translation.equals(from.translation) || !to.scale.equals(from.scale)
                 || !to.left.equals(from.left) || !to.right.equals(from.right);
         if (transformChanged) {
-            out.add("data merge entity " + id + " {transformation:" + transformationTag(to) + "}");
+            out.add("minecraft:data merge entity " + id + " {transformation:" + transformationTag(to) + "}");
         }
         return out;
     }
