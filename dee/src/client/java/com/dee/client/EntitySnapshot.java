@@ -88,7 +88,7 @@ final class EntitySnapshot {
         rot.add(FloatTag.valueOf(yaw));
         rot.add(FloatTag.valueOf(pitch));
         nbt.put("Rotation", rot);
-        return String.format(Locale.ROOT, "summon %s %.5f %.5f %.5f %s", type, pos.x, pos.y, pos.z, nbt);
+        return String.format(Locale.ROOT, "minecraft:summon %s %.5f %.5f %.5f %s", type, pos.x, pos.y, pos.z, nbt);
     }
 
     /**
@@ -111,9 +111,9 @@ final class EntitySnapshot {
         rot.add(FloatTag.valueOf(pitch));
         nbt.put("Rotation", rot);
         if (origin == null) {
-            return String.format(Locale.ROOT, "summon %s %.5f %.5f %.5f %s", type, pos.x, pos.y, pos.z, nbt);
+            return String.format(Locale.ROOT, "minecraft:summon %s %.5f %.5f %.5f %s", type, pos.x, pos.y, pos.z, nbt);
         }
-        return String.format(Locale.ROOT, "summon %s %s %s %s %s", type,
+        return String.format(Locale.ROOT, "minecraft:summon %s %s %s %s %s", type,
                 relative(pos.x - origin.x), relative(pos.y - origin.y), relative(pos.z - origin.z), nbt);
     }
 
@@ -151,7 +151,7 @@ final class EntitySnapshot {
      */
     static Optional<EntitySnapshot> fromSummon(String line) {
         String s = line.trim();
-        if (!s.startsWith("summon ")) return Optional.empty();
+        if (!(s.startsWith("summon ") || s.startsWith("minecraft:summon "))) return Optional.empty();
         String[] head = s.split("\\s+", 6);
         if (head.length < 5) return Optional.empty();
         String type = head[1].startsWith("minecraft:") ? head[1].substring("minecraft:".length()) : head[1];
@@ -247,7 +247,7 @@ final class EntitySnapshot {
     }
 
     String killCommand() {
-        return "kill " + id;
+        return "minecraft:kill " + id;
     }
 
     /**
@@ -259,16 +259,16 @@ final class EntitySnapshot {
         List<String> out = new ArrayList<>();
         String id = target.id.toString();
         if (other == null || !target.pos.equals(other.pos) || target.yaw != other.yaw || target.pitch != other.pitch) {
-            out.add(String.format(Locale.ROOT, "tp %s %.5f %.5f %.5f %.3f %.3f",
+            out.add(String.format(Locale.ROOT, "minecraft:tp %s %.5f %.5f %.5f %.3f %.3f",
                     id, target.pos.x, target.pos.y, target.pos.z, target.yaw, target.pitch));
         }
         for (String key : KEYS) {
             Tag t = target.data.get(key);
             Tag o = other == null ? null : other.data.get(key);
             if (t != null) {
-                if (o == null || !t.equals(o)) out.add("data modify entity " + id + " " + key + " set value " + t);
+                if (o == null || !t.equals(o)) out.add("minecraft:data modify entity " + id + " " + key + " set value " + t);
             } else if (o != null) {
-                out.add("data remove entity " + id + " " + key);
+                out.add("minecraft:data remove entity " + id + " " + key);
             }
         }
         return out;
