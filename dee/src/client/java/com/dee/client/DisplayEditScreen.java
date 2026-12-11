@@ -1119,7 +1119,7 @@ public class DisplayEditScreen extends Screen {
         var handler = minecraft.getConnection();
         if (handler != null) {
             DisplayEditClient.warnIfNoCommandPermission(minecraft);
-            handler.sendCommand("kill " + draft.uuid());
+            handler.sendCommand(GizmoEditor.namespacedCommand("kill " + draft.uuid()));
         }
         try {
             DisplayGroups.forget(UUID.fromString(draft.uuid())); // 그룹에서도 뺀다
