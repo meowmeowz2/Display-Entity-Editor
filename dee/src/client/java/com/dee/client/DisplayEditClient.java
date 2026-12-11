@@ -128,7 +128,7 @@ public class DisplayEditClient implements ClientModInitializer {
         if (handler == null) return;
         warnIfNoCommandPermission(client);
         UUID id = UUID.randomUUID();
-        handler.sendCommand(draft.buildSummonCommand(id));
+        handler.sendCommand(GizmoEditor.namespacedCommand(draft.buildSummonCommand(id)));
         client.gui.setScreen(null);
         GizmoEditor.beginPending(id);
         chat(client, Component.translatable("dee.chat.gizmo_enter"));
