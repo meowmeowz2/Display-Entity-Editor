@@ -362,7 +362,13 @@ final class GizmoEditor {
     /** 서버로 보낼 명령을 대기열에 넣는다. (순서가 지켜진다) */
     static void send(String command) {
         editEpoch++;
-        outbox.add(command);
+        outbox.add(namespacedCommand(command));
+    }
+
+    /** Vanilla commands must use the minecraft namespace to avoid command conflicts. */
+    static String namespacedCommand(String command) {
+        String normalized = command.startsWith("/") ? command.substring(1) : command;
+        return normalized.startsWith("minecraft:") ? normalized : "minecraft:" + normalized;
     }
 
     /** 편집 동작 직후: 서버가 바꾼 값이 클라이언트에 반영될 때까지 기즈모가 값을 다시 읽지 않게 잠시 둔다. */
